@@ -1,7 +1,7 @@
 # The inspect plugin
 
 What looks into a running app with nothing in its APK. The bridge passes it to apksim on each launch, for its own
-`strictMode`, `leaks`, `theme` and `privacy` commands. Each command answers one line of JSON, or `error: …`.
+`strictMode`, `leaks`, `theme`, `privacy`, `browser` and `share` commands and those of the app's life. Each command answers one line of JSON, or `error: …`.
 
 ## `strictmode [on | off | clear]` (`StrictModeWatch`)
 The framework's own StrictMode on the app's main thread and process: from before the app's providers and
@@ -49,6 +49,16 @@ layout tree by reflection, so a minified app answers an empty list.
 | `fonts.fonts` | Each family, weight and style the text asked for: `resolvedFamily`, the `sourceFile` of a font resource, `uses` and up to three `samples` |
 | `consumers`, `consumerNodeIds` | Always empty for now |
 | `truncated` | `true` when the screen had more than 20,000 nodes |
+
+## `app-control` (`AppControl`)
+What the system does to the app: `finish` (the activity in front), `state` (what its saved state holds), `components`
+(what its manifest declares), `stop-service COMPONENT|ACTION`, and `screen [on | off]`, the display's power.
+
+## `leaving` (`LeavingApp`)
+What the app opens outside itself, kept instead of being lost. The start goes on as it would without the plugin.
+- `leaving pages` lists the web pages it opened (`id`, `url`), and `leaving close ID` drops one.
+- `leaving share` shows the last share and where it can go. `dismiss`, `copy` and `to TARGET` answer it, and
+  `keep off` stops keeping them. In a word, `%20` is a space.
 
 ## What was checked
 `check.sh` drives [`samples/inspected`](../../../samples/inspected) on apksim. The plugin adds no measurable time or

@@ -26,6 +26,17 @@ internal interface AgloseApp : AutoCloseable {
   /** The screen as it changes. */
   fun frames(): AgloseFrames
 
+  /** Gives [heard] what each `AudioTrack` of the app plays, as it writes it, until closed. */
+  fun sound(heard: (AgloseMixer.Chunk) -> Unit): AutoCloseable =
+    throw IOException("this app gives no sound")
+
+  /**
+   * The app's microphone: [recording] hears whether it records, now and at each change, until what
+   * this returns is closed.
+   */
+  fun microphone(recording: (Boolean) -> Unit): AgloseMicrophone.Line =
+    throw IOException("this app has no microphone")
+
   /** The app's process, which its log entries carry. */
   val pid: Long
 

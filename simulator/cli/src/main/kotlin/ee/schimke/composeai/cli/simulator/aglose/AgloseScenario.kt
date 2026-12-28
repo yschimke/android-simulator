@@ -1,10 +1,14 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import java.io.File
 import java.io.IOException
 import java.io.Reader
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The bridge as a scenario's runner has a simulator: request lines in, reply and event lines out.
@@ -26,6 +30,25 @@ internal object AgloseScenario {
   /** [args] with a scenario's own [state] files, before any on the command line as those win. */
   fun withState(args: List<String>, state: List<File>): List<String> =
     state.flatMap { listOf("--state", it.path) } + args
+
+  /**
+   * Why [scenario] is the simulator's when its launch names no backend, or null when apksim can run
+   * it: a command that the bridge lacks, a page in the browser, or a golden or a screen's
+   * fingerprint, which only the engine that recorded it draws the same again.
+   */
+  fun needsSimulator(scenario: ScenarioRunner.ScenarioSpec): String? {
+    if (ScenarioRunner.comparesGoldens(scenario)) return "the scenario compares goldens"
+    for (step in scenario.steps) {
+      if ("browser" in step) return "the scenario has a `browser` step"
+      if ((step["waitFor"] as? JsonObject)?.containsKey("screen") == true) {
+        return "the scenario waits for a recorded screen"
+      }
+    }
+    return ScenarioRunner.commandsOf(scenario).firstNotNullOfOrNull { command ->
+      val cmd = command["cmd"]?.jsonPrimitive?.contentOrNull ?: return@firstNotNullOfOrNull null
+      AgloseBridge.missing(cmd, command.keys)?.let { "the scenario uses $it, which apksim lacks" }
+    }
+  }
 
   /** Runs [command] until [input] ends or it does, and answers its exit status. */
   fun run(command: List<String>, input: Reader, output: (String) -> Unit): Int {

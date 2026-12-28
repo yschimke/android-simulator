@@ -1385,6 +1385,7 @@ internal class ApksimBridge(
             apk,
             instance,
             flags,
+            cli = ApksimCli.fromEnvironment(JailProxy.properties(JailProxy.start())),
             controlSocket = socket,
             keepAlive = "--keep-alive" in rest,
             relaunch = "--relaunch" in rest,
@@ -1452,7 +1453,11 @@ The app's log goes to stderr. simulator_launch with `backend: "apksim"` starts t
 }
 
 /** Runs `android --no-metrics apksim -- ...`, with the environment flag apksim requires. */
-internal class ApksimCli(private val android: String) {
+internal class ApksimCli(
+  private val android: String,
+  /** System properties for the app (`-Dname=value`): where the network is ([JailProxy]). */
+  private val properties: List<String> = emptyList(),
+) {
   class Run(val exit: Int, val stdout: ByteArray, val stderr: String) {
     fun stdoutText(): String = stdout.toString(Charsets.UTF_8)
   }
@@ -1460,6 +1465,10 @@ internal class ApksimCli(private val android: String) {
   private fun command(args: List<String>): ProcessBuilder =
     ProcessBuilder(listOf(android, "--no-metrics", "apksim", "--") + args).apply {
       environment()[ENABLE_ENV] = "1"
+      if (properties.isNotEmpty()) {
+        val given = listOfNotNull(environment()[VM_OPTIONS_ENV])
+        environment()[VM_OPTIONS_ENV] = (given + properties).joinToString(" ")
+      }
     }
 
   fun start(args: List<String>): Process = command(args).redirectErrorStream(true).start()
@@ -1494,10 +1503,14 @@ internal class ApksimCli(private val android: String) {
 
   companion object {
     const val ENABLE_ENV = "ANDROID_CLI_APKSIM"
+    /** Options for the engine's own VM, which is the app's. */
+    const val VM_OPTIONS_ENV = "DROIDSIM_VM_OPTIONS"
     const val ANDROID_ENV = "ANDROID_SIMULATOR_APKSIM_ANDROID"
 
-    fun fromEnvironment(env: Map<String, String> = System.getenv()): ApksimCli =
-      ApksimCli(env[ANDROID_ENV]?.takeIf { it.isNotBlank() } ?: "android")
+    fun fromEnvironment(
+      properties: List<String> = emptyList(),
+      env: Map<String, String> = System.getenv(),
+    ): ApksimCli = ApksimCli(env[ANDROID_ENV]?.takeIf { it.isNotBlank() } ?: "android", properties)
 
     /**
      * An apksim instance name no other session on this host uses: [base], this JVM's pid and a

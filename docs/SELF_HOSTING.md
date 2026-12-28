@@ -96,6 +96,10 @@ session ([how](SIMULATOR_SERVICE.md#app-data-kept-between-sessions)). It is on t
 encrypted, for `SIM_KEEP_DATA_DAYS` (14) after its last use, and at most `SIM_KEEP_DATA_MB` (1024) in
 all. `SIM_KEEP_DATA_DAYS=0` keeps none.
 
+**What runs the apps.** `SIM_DEFAULT_BACKEND=aglose` starts apps on the image's
+[apksim](SIMULATOR_SERVICE.md#other-backends) and leaves what that cannot do to the usual simulator;
+`"backend"` in an app's config does so for that app alone. Neither is set.
+
 ### Apps that need the network
 
 Apps are offline unless you name their hosts twice: in `.env`, what any app may reach, and in the

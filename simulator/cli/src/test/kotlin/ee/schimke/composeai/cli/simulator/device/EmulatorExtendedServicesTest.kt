@@ -23,6 +23,7 @@ import com.android.emulator.control.XrCommand
 import com.android.emulator.control.XrOptions
 import com.google.protobuf.Empty
 import com.google.protobuf.StringValue
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import io.grpc.CallCredentials
 import io.grpc.Context
@@ -42,7 +43,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -55,196 +55,8 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-class EmulatorExtendedServicesTest {
-
-  private fun freePort(): Int =
-    ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
-
-  private fun bearer(token: String): CallCredentials =
-    object : CallCredentials() {
-      override fun applyRequestMetadata(
-        requestInfo: RequestInfo,
-        appExecutor: Executor,
-        applier: MetadataApplier,
-      ) {
-        val headers = Metadata()
-        headers.put(
-          Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER),
-          "Bearer $token",
-        )
-        applier.apply(headers)
-      }
-    }
-
-  private fun sendConsole(console: EmulatorConsole, vararg commands: String): List<String> {
-    Socket(InetAddress.getLoopbackAddress(), console.port).use { sock ->
-      sock.soTimeout = 5_000
-      val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
-      val out = sock.getOutputStream()
-      // Drain greeting banner up to OK.
-      while (true) {
-        val line = reader.readLine() ?: break
-        if (line == "OK") break
-      }
-      // Authenticate with the console token before running commands.
-      out.write("auth ${console.authToken}\r\n".toByteArray())
-      out.flush()
-      while (true) {
-        val line = reader.readLine() ?: break
-        if (line == "OK" || line.startsWith("KO:")) break
-      }
-      val replies = mutableListOf<String>()
-      for (cmd in commands) {
-        out.write("$cmd\r\n".toByteArray())
-        out.flush()
-        val buf = StringBuilder()
-        while (true) {
-          val line = reader.readLine() ?: break
-          buf.append(line).append('\n')
-          if (line == "OK" || line.startsWith("KO:")) break
-        }
-        replies += buf.toString().trim()
-      }
-      return replies
-    }
-  }
-
-  private fun withFakeDevice(
-    formFactor: ApkFormFactor = ApkFormFactor.PHONE,
-    block:
-      (
-        device: VirtualDevice,
-        grpc: EmulatorGrpc,
-        console: EmulatorConsole,
-        commands: () -> List<JsonObject>,
-        lastRestoredDir: AtomicReference<File?>,
-      ) -> Unit,
-  ) {
-    val dir = Files.createTempDirectory("emu-extended-services-test").toFile()
-    val logFile = File(dir, "commands.jsonl")
-    val script = File(dir, "fake_sim.py")
-    val tinyPngB64 = Base64.getEncoder().encodeToString(FAKE_PNG_BYTES)
-    script.writeText(
-      """
-      import json, os, sys, time
-
-      log_path = sys.argv[1]
-      restore_dir = sys.argv[2] if len(sys.argv) > 2 else None
-      base_dir = os.path.dirname(log_path)
-      fail_marker = os.path.join(base_dir, "fail_restore")
-      delay_marker = os.path.join(base_dir, "delay_restore")
-      restored_out = os.path.join(base_dir, "restored_prefs.txt")
-      state = {
-          "passthroughOpacity": 0.0,
-      }
-
-      ready = {"event": "ready"}
-      if restore_dir is not None:
-          if os.path.exists(delay_marker):
-              time.sleep(0.35)
-          prefs_path = os.path.join(restore_dir, "data", "prefs.xml")
-          if os.path.exists(fail_marker):
-              ready["startup"] = {"restoreError": "disk full"}
-          elif os.path.isfile(prefs_path):
-              with open(prefs_path, "r", encoding="utf-8") as f:
-                  content = f.read()
-              with open(restored_out, "w", encoding="utf-8") as f:
-                  f.write(content)
-          else:
-              ready["startup"] = {"restoreError": "missing " + prefs_path}
-      elif os.path.exists(fail_marker):
-          ready["startup"] = {"restoreError": "disk full"}
-      print(json.dumps(ready), flush=True)
-      for raw in sys.stdin:
-          raw = raw.strip()
-          if not raw:
-              continue
-          msg = json.loads(raw)
-          with open(log_path, "a", encoding="utf-8") as fh:
-              fh.write(json.dumps(msg) + "\n")
-          cmd = msg.get("cmd")
-          req_id = msg.get("id")
-          result = {}
-          if cmd == "display":
-              result["rotation"] = 90
-              result["hinge"] = {"posture": "flat", "angle": 180.0}
-          elif cmd == "xr":
-              if "passthroughOpacity" in msg:
-                  state["passthroughOpacity"] = float(msg["passthroughOpacity"])
-              result["passthroughOpacity"] = state["passthroughOpacity"]
-              result["yaw"] = 12.0
-              result["pitch"] = -4.0
-              result["head"] = {"x": 0.0, "y": 0.0, "z": 1.5, "yaw": 0.0, "pitch": 0.0}
-          elif cmd == "screenshot":
-              result["png"] = "$tinyPngB64"
-          elif cmd == "snapshotData":
-              to_dir = msg["to"]
-              os.makedirs(os.path.join(to_dir, "data"), exist_ok=True)
-              with open(os.path.join(to_dir, "data", "prefs.xml"), "w", encoding="utf-8") as f:
-                  f.write("<map/>")
-              result["hostPath"] = to_dir
-              result["files"] = 1
-          reply = {"ok": True, "result": result}
-          if req_id is not None:
-              reply["id"] = req_id
-          print(json.dumps(reply), flush=True)
-      """
-        .trimIndent(),
-    )
-
-    val dummyApk = File(dir, "system.apk").apply { writeBytes(ByteArray(0)) }
-    val consolePort = freePort()
-    val config =
-      VirtualDevice.Config(
-        consolePort = consolePort,
-        avdName = "Test_Device",
-        sdk = 35,
-        formFactor = formFactor,
-        widthPx = 1080,
-        heightPx = 2400,
-        densityDpi = 420,
-        dir = dir,
-        systemApk = dummyApk,
-      )
-    val lastRestored = AtomicReference<File?>()
-    val device =
-      VirtualDevice(
-        config = config,
-        simulatorCommand = { listOf("python3", "-u", script.absolutePath, logFile.absolutePath) },
-        onLine = {},
-        log = {},
-        withRestoreDir = { cmd, restoreDir ->
-          lastRestored.set(restoreDir)
-          cmd + restoreDir.absolutePath
-        },
-      )
-    val token = "test-token"
-    val grpc = EmulatorGrpc(device, freePort(), token)
-    val console = EmulatorConsole(device, dir.absolutePath, { null })
-    try {
-      device.start()
-      device.simulator(10_000)
-      grpc.start()
-      console.start()
-      val readCommands = {
-        if (!logFile.exists()) emptyList()
-        else
-          logFile
-            .readLines()
-            .filter { it.isNotBlank() }
-            .map { Json.parseToJsonElement(it).jsonObject }
-      }
-      block(device, grpc, console, readCommands, lastRestored)
-    } finally {
-      console.close()
-      grpc.close()
-      device.stop()
-      dir.deleteRecursively()
-    }
-  }
-
-  @Test
-  fun `telephony calls work across gRPC and emulator console and broadcast PHONE_STATE`() =
+val EmulatorExtendedServicesTest by testSuite {
+  test("telephony calls work across gRPC and emulator console and broadcast PHONE_STATE") {
     withFakeDevice { device, grpc, console, commands, _ ->
       val channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.port).usePlaintext().build()
       try {
@@ -431,9 +243,9 @@ class EmulatorExtendedServicesTest {
         channel.shutdownNow()
       }
     }
+  }
 
-  @Test
-  fun `XR options, XR input events, environment, and virtual scene camera RPCs work`() =
+  test("XR options, XR input events, environment, and virtual scene camera RPCs work") {
     withFakeDevice(formFactor = ApkFormFactor.XR) { _, grpc, _, commands, _ ->
       val channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.port).usePlaintext().build()
       val ctx = Context.current().withCancellation()
@@ -610,9 +422,9 @@ class EmulatorExtendedServicesTest {
         channel.shutdownNow()
       }
     }
+  }
 
-  @Test
-  fun `SnapshotService saves, lists, screenshots, updates, loads, and deletes snapshots`() =
+  test("SnapshotService saves, lists, screenshots, updates, loads, and deletes snapshots") {
     withFakeDevice { device, grpc, _, _, lastRestoredDir ->
       val channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.port).usePlaintext().build()
       try {
@@ -763,9 +575,9 @@ class EmulatorExtendedServicesTest {
         channel.shutdownNow()
       }
     }
+  }
 
-  @Test
-  fun `injectRestoreDataProperty inserts and replaces restoreData JVM system property`() {
+  test("injectRestoreDataProperty inserts and replaces restoreData JVM system property") {
     val snapDir = File("/tmp/snapshots/snap1/data")
     val injected =
       VirtualDevice.injectRestoreDataProperty(
@@ -783,9 +595,192 @@ class EmulatorExtendedServicesTest {
       injected,
     )
   }
+}
 
-  companion object {
-    private val FAKE_PNG_BYTES =
-      byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+private val FAKE_PNG_BYTES = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+
+private fun freePort(): Int =
+  ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+
+private fun bearer(token: String): CallCredentials =
+  object : CallCredentials() {
+    override fun applyRequestMetadata(
+      requestInfo: RequestInfo,
+      appExecutor: Executor,
+      applier: MetadataApplier,
+    ) {
+      val headers = Metadata()
+      headers.put(
+        Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER),
+        "Bearer $token",
+      )
+      applier.apply(headers)
+    }
+  }
+
+private fun sendConsole(console: EmulatorConsole, vararg commands: String): List<String> {
+  Socket(InetAddress.getLoopbackAddress(), console.port).use { sock ->
+    sock.soTimeout = 5_000
+    val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+    val out = sock.getOutputStream()
+    // Drain greeting banner up to OK.
+    while (true) {
+      val line = reader.readLine() ?: break
+      if (line == "OK") break
+    }
+    // Authenticate with the console token before running commands.
+    out.write("auth ${console.authToken}\r\n".toByteArray())
+    out.flush()
+    while (true) {
+      val line = reader.readLine() ?: break
+      if (line == "OK" || line.startsWith("KO:")) break
+    }
+    val replies = mutableListOf<String>()
+    for (cmd in commands) {
+      out.write("$cmd\r\n".toByteArray())
+      out.flush()
+      val buf = StringBuilder()
+      while (true) {
+        val line = reader.readLine() ?: break
+        buf.append(line).append('\n')
+        if (line == "OK" || line.startsWith("KO:")) break
+      }
+      replies += buf.toString().trim()
+    }
+    return replies
+  }
+}
+
+private fun withFakeDevice(
+  formFactor: ApkFormFactor = ApkFormFactor.PHONE,
+  block:
+    (
+      device: VirtualDevice,
+      grpc: EmulatorGrpc,
+      console: EmulatorConsole,
+      commands: () -> List<JsonObject>,
+      lastRestoredDir: AtomicReference<File?>,
+    ) -> Unit,
+) {
+  val dir = Files.createTempDirectory("emu-extended-services-test").toFile()
+  val logFile = File(dir, "commands.jsonl")
+  val script = File(dir, "fake_sim.py")
+  val tinyPngB64 = Base64.getEncoder().encodeToString(FAKE_PNG_BYTES)
+  script.writeText(
+    """
+      import json, os, sys, time
+
+      log_path = sys.argv[1]
+      restore_dir = sys.argv[2] if len(sys.argv) > 2 else None
+      base_dir = os.path.dirname(log_path)
+      fail_marker = os.path.join(base_dir, "fail_restore")
+      delay_marker = os.path.join(base_dir, "delay_restore")
+      restored_out = os.path.join(base_dir, "restored_prefs.txt")
+      state = {
+          "passthroughOpacity": 0.0,
+      }
+
+      ready = {"event": "ready"}
+      if restore_dir is not None:
+          if os.path.exists(delay_marker):
+              time.sleep(0.35)
+          prefs_path = os.path.join(restore_dir, "data", "prefs.xml")
+          if os.path.exists(fail_marker):
+              ready["startup"] = {"restoreError": "disk full"}
+          elif os.path.isfile(prefs_path):
+              with open(prefs_path, "r", encoding="utf-8") as f:
+                  content = f.read()
+              with open(restored_out, "w", encoding="utf-8") as f:
+                  f.write(content)
+          else:
+              ready["startup"] = {"restoreError": "missing " + prefs_path}
+      elif os.path.exists(fail_marker):
+          ready["startup"] = {"restoreError": "disk full"}
+      print(json.dumps(ready), flush=True)
+      for raw in sys.stdin:
+          raw = raw.strip()
+          if not raw:
+              continue
+          msg = json.loads(raw)
+          with open(log_path, "a", encoding="utf-8") as fh:
+              fh.write(json.dumps(msg) + "\n")
+          cmd = msg.get("cmd")
+          req_id = msg.get("id")
+          result = {}
+          if cmd == "display":
+              result["rotation"] = 90
+              result["hinge"] = {"posture": "flat", "angle": 180.0}
+          elif cmd == "xr":
+              if "passthroughOpacity" in msg:
+                  state["passthroughOpacity"] = float(msg["passthroughOpacity"])
+              result["passthroughOpacity"] = state["passthroughOpacity"]
+              result["yaw"] = 12.0
+              result["pitch"] = -4.0
+              result["head"] = {"x": 0.0, "y": 0.0, "z": 1.5, "yaw": 0.0, "pitch": 0.0}
+          elif cmd == "screenshot":
+              result["png"] = "$tinyPngB64"
+          elif cmd == "snapshotData":
+              to_dir = msg["to"]
+              os.makedirs(os.path.join(to_dir, "data"), exist_ok=True)
+              with open(os.path.join(to_dir, "data", "prefs.xml"), "w", encoding="utf-8") as f:
+                  f.write("<map/>")
+              result["hostPath"] = to_dir
+              result["files"] = 1
+          reply = {"ok": True, "result": result}
+          if req_id is not None:
+              reply["id"] = req_id
+          print(json.dumps(reply), flush=True)
+      """
+      .trimIndent(),
+  )
+
+  val dummyApk = File(dir, "system.apk").apply { writeBytes(ByteArray(0)) }
+  val consolePort = freePort()
+  val config =
+    VirtualDevice.Config(
+      consolePort = consolePort,
+      avdName = "Test_Device",
+      sdk = 35,
+      formFactor = formFactor,
+      widthPx = 1080,
+      heightPx = 2400,
+      densityDpi = 420,
+      dir = dir,
+      systemApk = dummyApk,
+    )
+  val lastRestored = AtomicReference<File?>()
+  val device =
+    VirtualDevice(
+      config = config,
+      simulatorCommand = { listOf("python3", "-u", script.absolutePath, logFile.absolutePath) },
+      onLine = {},
+      log = {},
+      withRestoreDir = { cmd, restoreDir ->
+        lastRestored.set(restoreDir)
+        cmd + restoreDir.absolutePath
+      },
+    )
+  val token = "test-token"
+  val grpc = EmulatorGrpc(device, freePort(), token)
+  val console = EmulatorConsole(device, dir.absolutePath, { null })
+  try {
+    device.start()
+    device.simulator(10_000)
+    grpc.start()
+    console.start()
+    val readCommands = {
+      if (!logFile.exists()) emptyList()
+      else
+        logFile
+          .readLines()
+          .filter { it.isNotBlank() }
+          .map { Json.parseToJsonElement(it).jsonObject }
+    }
+    block(device, grpc, console, readCommands, lastRestored)
+  } finally {
+    console.close()
+    grpc.close()
+    device.stop()
+    dir.deleteRecursively()
   }
 }

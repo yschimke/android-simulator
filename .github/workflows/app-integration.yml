@@ -44,6 +44,11 @@ concurrency:
   group: app-integration-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # These runs are about our Robolectric simulator: its shadows, screens and native loaders. A launch
+  # that names no engine is apksim's, which apksim-plugins.yml runs apps on.
+  ANDROID_SIMULATOR_BACKEND: robolectric
+
 jobs:
   build:
     name: Build the simulator

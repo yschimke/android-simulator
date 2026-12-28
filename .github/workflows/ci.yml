@@ -13,6 +13,11 @@ concurrency:
   group: "ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # These runs are about our Robolectric simulator: its shadows, screens and native loaders. A launch
+  # that names no engine is apksim's, which apksim-plugins.yml runs apps on.
+  ANDROID_SIMULATOR_BACKEND: robolectric
+
 jobs:
   # The heavy jobs a pull request can affect (.github/scripts/ci-lanes.sh). A push to main runs them
   # all, and so does a run started by hand, except on release-please's branch: release.yml starts
@@ -274,7 +279,11 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
       - name: Test which Maven artifacts a release publishes
-        run: .github/scripts/test-maven-publish-plan.sh
+        run: |
+          .github/scripts/test-maven-publish-plan.sh
+          python3 .github/scripts/test_maven_upload_size.py
+          python3 .github/scripts/test_maven_central_release.py
+          python3 .github/scripts/test_maven_upload_report.py
 
       - name: Test the web previews' comment
         run: python3 -m unittest discover -s .github/web-preview -p 'test_*.py'
@@ -562,7 +571,8 @@ jobs:
 
   # The reusable simulator-tests workflow (simulator-tests.yml), exercised at HEAD: the CLI built
   # from source (`cli-path`), the action, client and report from this commit (`simulator-ref`),
-  # samples/adaptive as the app. The self-test proves a deliberately failing test's screenshot and
+  # samples/adaptive as the app, on the engine a caller gets (a called workflow does not see this
+  # one's `env`). The self-test proves a deliberately failing test's screenshot and
   # UI tree land, in a sub-run, so this job stays green; `common-checks` runs `firstFrame` only.
   reusable-workflow:
     name: Reusable workflow (at HEAD)

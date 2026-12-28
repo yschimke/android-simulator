@@ -73,7 +73,7 @@ def main():
             return [v for v in said("strictmode")["violations"] if v["type"] == kind]
 
         send("settle")
-        check("the plugin's commands", send("plugins")[1] == "plugins=inspect commands=leaks,reads,strictmode,ui theme", send("plugins"))
+        check("the plugin's commands", send("plugins")[1] == "plugins=inspect commands=app-control,leaks,leaving,reads,strictmode,ui theme", send("plugins"))
 
         got = said("reads")
         check("reads: on from launch, what attachBaseContext reads included", got["on"] and [(r["api"], r["detail"]) for r in got["reads"]

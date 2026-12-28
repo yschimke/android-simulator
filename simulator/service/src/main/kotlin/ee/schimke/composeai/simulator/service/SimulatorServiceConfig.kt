@@ -57,6 +57,11 @@ data class SimulatorServiceConfig(
   /** `SIM_AGLOSE_APKSIM`: an installed build of aglose's apksim, to offer as a backend. */
   val agloseApksim: File? = null,
   /**
+   * `SIM_DEFAULT_BACKEND`: what runs a session that names no backend, of an app that names none
+   * ([SimulatorAppConfig.backend]). Null is the simulator.
+   */
+  val defaultBackend: String? = null,
+  /**
    * Whether the service is behind a proxy it trusts to append the visitor's address to
    * `X-Forwarded-For` (the edge Caddy): per-address limits then key on the visitor, not the proxy.
    */
@@ -395,6 +400,12 @@ data class SimulatorServiceConfig(
           value("SIM_AGLOSE_APKSIM")?.let {
             require(it.startsWith("/")) { "SIM_AGLOSE_APKSIM is an absolute directory" }
             File(it)
+          },
+        defaultBackend =
+          value("SIM_DEFAULT_BACKEND")?.also {
+            require(it in SimulatorBackends.DEFAULTS) {
+              "SIM_DEFAULT_BACKEND is one of ${SimulatorBackends.DEFAULTS}"
+            }
           },
         trustForwarded = value("SIM_TRUST_FORWARDED") == "1",
         github = github,

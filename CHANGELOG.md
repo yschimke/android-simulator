@@ -1,5 +1,51 @@
 # Changelog
 
+## [1.33.0](https://github.com/yschimke/android-simulator/compare/v1.32.0...v1.33.0) (2026-12-28)
+
+
+### Features
+
+* **service:** give apksim sessions the jail's network, and a setting for the default backend ([#877](https://github.com/yschimke/android-simulator/issues/877)) ([93b11ed](https://github.com/yschimke/android-simulator/commit/93b11eddcd589ce915271293bc15088fa74c1369))
+* **simulator:** download apksim on Apple silicon Macs too ([#881](https://github.com/yschimke/android-simulator/issues/881)) ([5febb19](https://github.com/yschimke/android-simulator/commit/5febb19998271cd4fd215dc351c3b299920142db))
+* **simulator:** move the aglose backend to our Linux build 2026.12.28 ([#876](https://github.com/yschimke/android-simulator/issues/876)) ([5a16f4d](https://github.com/yschimke/android-simulator/commit/5a16f4d56e835062639d0559c91625eb5aae256e))
+* **simulator:** run --desktop apps on the aglose backend ([#879](https://github.com/yschimke/android-simulator/issues/879)) ([7a59f63](https://github.com/yschimke/android-simulator/commit/7a59f637c0df53645f7682ccd0e8b747fc03b5a3))
+* **simulator:** run apps on apksim by default on Linux ([#880](https://github.com/yschimke/android-simulator/issues/880)) ([0401574](https://github.com/yschimke/android-simulator/commit/0401574c90d3eb25e9dc4dbc32e296c1fc405731))
+
+
+### Bug Fixes
+
+* **simulator:** draw OpenGL ES from Java on the default engine ([#883](https://github.com/yschimke/android-simulator/issues/883)) ([b3e6385](https://github.com/yschimke/android-simulator/commit/b3e63858278ed5cd6616c0a19c1c879d4c557580))
+
+## [1.32.0](https://github.com/yschimke/android-simulator/compare/v1.31.0...v1.32.0) (2026-12-27)
+
+
+### Features
+
+* **apksim-plugins:** draw Wear tiles and widgets with the simulator's own renderers ([#868](https://github.com/yschimke/android-simulator/issues/868)) ([7c52e73](https://github.com/yschimke/android-simulator/commit/7c52e73aba6793537eda93324c90522fa8c6b038))
+* draw Wear tiles, widgets and Watch Face Format faces with our renderers on the aglose backend ([#874](https://github.com/yschimke/android-simulator/issues/874)) ([5672813](https://github.com/yschimke/android-simulator/commit/5672813d91725ed766cbef1046501b1acd7d57b9))
+
+
+### Bug Fixes
+
+* **deps:** update dependency ee.schimke.composeai:rc-players-bom to v4.22.0 ([#870](https://github.com/yschimke/android-simulator/issues/870)) ([0fe2767](https://github.com/yschimke/android-simulator/commit/0fe276710426f392265b2a0dd2da1a180b5c9170))
+* **simulator:** a library without JNI_OnLoad no longer runs its dependency's twice ([#873](https://github.com/yschimke/android-simulator/issues/873)) ([92863c3](https://github.com/yschimke/android-simulator/commit/92863c3379576d4f9ebb556bf813a5f7ccda3de5))
+
+## [1.31.0](https://github.com/yschimke/android-simulator/compare/v1.30.0...v1.31.0) (2026-12-26)
+
+
+### Features
+
+* **service:** keep an app's data between a member's sessions ([#855](https://github.com/yschimke/android-simulator/issues/855)) ([ffc79e7](https://github.com/yschimke/android-simulator/commit/ffc79e75c13d4ac69add2338874d0e16a2178a33))
+* **service:** stream the moving screen as H.264 ([#857](https://github.com/yschimke/android-simulator/issues/857)) ([c6e83f4](https://github.com/yschimke/android-simulator/commit/c6e83f4211d4d4d168d4748964efc78793355a80))
+* **service:** view-only links to a running session ([#854](https://github.com/yschimke/android-simulator/issues/854)) ([34e02f2](https://github.com/yschimke/android-simulator/commit/34e02f20265142514d5ff87ce74ed725a76ed71a))
+* **simulator:** send full Firebase messages from the Play services plugin ([#865](https://github.com/yschimke/android-simulator/issues/865)) ([c19da8d](https://github.com/yschimke/android-simulator/commit/c19da8de1c2210764a50da576ce89aa2ddb544c4))
+
+
+### Bug Fixes
+
+* **aglose:** take the session page's touches and stream the screen ([#858](https://github.com/yschimke/android-simulator/issues/858)) ([278d850](https://github.com/yschimke/android-simulator/commit/278d850b12febe12f4c7a9f46356334600233433))
+* **deps:** update dependency ee.schimke.composeai:rc-players-bom to v4.21.3 ([#859](https://github.com/yschimke/android-simulator/issues/859)) ([4e6f7f5](https://github.com/yschimke/android-simulator/commit/4e6f7f50452ba57abbf692734b8e3ecbc6bb03e4))
+
 ## [1.30.0](https://github.com/yschimke/android-simulator/compare/v1.29.0...v1.30.0) (2026-12-25)
 
 

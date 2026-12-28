@@ -87,7 +87,7 @@ public final class TileUpdates {
   static void install(Application app) {
     SimulatorHooks.setBindIntentCanonicalizer(TileUpdates::canonicalBindIntent);
     register(app, PULL_ACTION, new PullBinder(TileUpdates::host));
-    register(app, PUSH_ACTION, new PushBinder(TileUpdates::host));
+    register(app, PUSH_ACTION, new PushBinder(TileUpdates::push));
   }
 
   private static void register(Application app, String action, IBinder binder) {
@@ -118,6 +118,16 @@ public final class TileUpdates {
   static Intent canonicalBindIntent(Intent intent) {
     String action = intent.getAction();
     return PULL_ACTION.equals(action) || PUSH_ACTION.equals(action) ? bindIntent(action) : intent;
+  }
+
+  /** Shows the document an app pushed for the widget with [id]: false when there is none. */
+  interface Pushed {
+    boolean show(int id, byte[] content, Bundle extras);
+  }
+
+  private static boolean push(int id, byte[] content, Bundle extras) {
+    TileHost tiles = host();
+    return tiles != null && tiles.pushUpdate(id, content, extras);
   }
 
   private static TileHost host() {
@@ -179,10 +189,10 @@ public final class TileUpdates {
 
   /** {@code IWearWidgetUpdateRequester}: the widget's new document replaces the one it shows. */
   static final class PushBinder extends Binder {
-    private final Supplier<TileHost> host;
+    private final Pushed pushed;
 
-    PushBinder(Supplier<TileHost> host) {
-      this.host = host;
+    PushBinder(Pushed pushed) {
+      this.pushed = pushed;
       attachInterface(null, PUSH_DESCRIPTOR);
     }
 
@@ -204,11 +214,7 @@ public final class TileUpdates {
             byte[] content = payload(data, extras);
             IBinder callback = data.readStrongBinder();
             new Handler(Looper.getMainLooper())
-                .post(
-                    () -> {
-                      TileHost tiles = host.get();
-                      answer(callback, id, tiles != null && tiles.pushUpdate(id, content, extras[0]));
-                    });
+                .post(() -> answer(callback, id, pushed.show(id, content, extras[0])));
             return true;
           }
         default:

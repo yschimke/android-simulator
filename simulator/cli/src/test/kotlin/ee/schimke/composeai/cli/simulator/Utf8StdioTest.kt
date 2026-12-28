@@ -1,12 +1,11 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.ByteArrayOutputStream
-import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class Utf8StdioTest {
-  @Test
-  fun `writes UTF-8 whatever the platform encoding`() {
+val Utf8StdioTest by testSuite {
+  test("writes UTF-8 whatever the platform encoding") {
     val bytes = ByteArrayOutputStream()
     val out = Utf8Stdio.printStream(bytes)
     // Chucker's time (U+202F before PM) and HttpLoggingInterceptor's redaction (U+2588).

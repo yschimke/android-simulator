@@ -13,6 +13,7 @@ import com.android.emulator.control.SensorValue
 import com.android.emulator.control.Touch
 import com.android.emulator.control.TouchEvent
 import com.google.protobuf.Empty
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import io.grpc.CallCredentials
 import io.grpc.Context
@@ -28,7 +29,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -42,154 +42,10 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-class EmulatorInputAndStreamsTest {
-
-  private fun freePort(): Int =
-    ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
-
-  private fun bearer(token: String): CallCredentials =
-    object : CallCredentials() {
-      override fun applyRequestMetadata(
-        requestInfo: RequestInfo,
-        appExecutor: Executor,
-        applier: MetadataApplier,
-      ) {
-        val headers = Metadata()
-        headers.put(
-          Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER),
-          "Bearer $token",
-        )
-        applier.apply(headers)
-      }
-    }
-
-  private fun withFakeDevice(
-    clockMs: () -> Long = System::currentTimeMillis,
-    block: (device: VirtualDevice, grpc: EmulatorGrpc, commands: () -> List<JsonObject>) -> Unit,
+val EmulatorInputAndStreamsTest by testSuite {
+  test(
+    "multi-touch pinch emits pointerDown, multi-pointer move, pointerUp, and preserves remaining pointer id",
   ) {
-    val dir = Files.createTempDirectory("emu-input-streams-test").toFile()
-    val logFile = File(dir, "commands.jsonl")
-    val script = File(dir, "fake_sim.py")
-    script.writeText(
-      """
-      import json, sys
-
-      log_path = sys.argv[1]
-      state = {
-          "screen": "on",
-          "posture": "flat",
-          "hingeAngle": 180.0,
-          "sensors": {"light": [400.0], "temperature": [21.5]},
-          "logs": [
-              {"time": "12-05 10:00:00.001", "pid": 4242, "level": "I", "tag": "App", "message": "booted"},
-              {"time": "12-05 10:00:00.002", "pid": 4242, "level": "W", "tag": "Net", "message": "slow"},
-          ],
-      }
-
-      print(json.dumps({"event": "ready"}), flush=True)
-      for raw in sys.stdin:
-          raw = raw.strip()
-          if not raw:
-              continue
-          msg = json.loads(raw)
-          with open(log_path, "a", encoding="utf-8") as fh:
-              fh.write(json.dumps(msg) + "\n")
-          cmd = msg.get("cmd")
-          req_id = msg.get("id")
-          result = {}
-          if cmd == "display":
-              result["hinge"] = {"posture": state["posture"], "angle": state["hingeAngle"]}
-              result["rotation"] = 0
-          elif cmd == "fold":
-              if "angle" in msg:
-                  a = float(msg["angle"])
-                  state["hingeAngle"] = a
-                  state["posture"] = "closed" if a < 30 else ("half-opened" if a < 150 else "flat")
-              elif msg.get("value") == "close":
-                  state["posture"] = "closed"
-                  state["hingeAngle"] = 0.0
-              elif msg.get("value") == "half":
-                  state["posture"] = "half-opened"
-                  state["hingeAngle"] = 90.0
-              else:
-                  state["posture"] = "flat"
-                  state["hingeAngle"] = 180.0
-          elif cmd == "sensor":
-              name = msg.get("name", "")
-              if "values" in msg:
-                  state["sensors"][name] = msg["values"]
-              result["name"] = name
-              result["values"] = state["sensors"].get(name, [0.0])
-          elif cmd == "key":
-              key = msg.get("key")
-              if key == "POWER":
-                  state["screen"] = "off" if state["screen"] == "on" else "on"
-                  result["state"] = state["screen"]
-              elif key == "SLEEP":
-                  state["screen"] = "ambient"
-                  result["state"] = state["screen"]
-              elif key == "WAKEUP":
-                  state["screen"] = "on"
-                  result["state"] = state["screen"]
-          elif cmd == "logcat":
-              since = int(msg.get("since", 0))
-              sliced = state["logs"][since:]
-              result["entries"] = sliced
-              result["lines"] = [f"{e['time']} {e['pid']} {e['pid']} {e['level']} {e['tag']}: {e['message']}" for e in sliced]
-              result["next"] = len(state["logs"])
-          reply = {"ok": True, "result": result}
-          if req_id is not None:
-              reply["id"] = req_id
-          print(json.dumps(reply), flush=True)
-      """
-        .trimIndent(),
-    )
-
-    val dummyApk = File(dir, "system.apk").apply { writeBytes(ByteArray(0)) }
-    val config =
-      VirtualDevice.Config(
-        consolePort = 5554,
-        avdName = "Test_Phone",
-        sdk = 35,
-        formFactor = ApkFormFactor.PHONE,
-        widthPx = 1080,
-        heightPx = 2400,
-        densityDpi = 420,
-        dir = dir,
-        systemApk = dummyApk,
-        devicePreset = "foldable",
-      )
-    val device =
-      VirtualDevice(
-        config = config,
-        simulatorCommand = { listOf("python3", "-u", script.absolutePath, logFile.absolutePath) },
-        onLine = {},
-        log = {},
-      )
-    val token = "test-token"
-    val grpc = EmulatorGrpc(device, freePort(), token, clockMs = clockMs)
-    try {
-      device.start()
-      device.simulator(10_000)
-      grpc.start()
-      val readCommands = {
-        if (!logFile.exists()) emptyList()
-        else
-          logFile
-            .readLines()
-            .filter { it.isNotBlank() }
-            .map { Json.parseToJsonElement(it).jsonObject }
-      }
-      block(device, grpc, readCommands)
-    } finally {
-      grpc.close()
-      device.stop()
-      dir.deleteRecursively()
-    }
-  }
-
-  @Test
-  fun `multi-touch pinch emits pointerDown, multi-pointer move, pointerUp, and preserves remaining pointer id`() =
     withFakeDevice { _, grpc, commands ->
       val channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.port).usePlaintext().build()
       try {
@@ -274,9 +130,9 @@ class EmulatorInputAndStreamsTest {
         channel.shutdownNow()
       }
     }
+  }
 
-  @Test
-  fun `key long-press, wear button aliases, and displayPowerMode notifications work`() {
+  test("key long-press, wear button aliases, and displayPowerMode notifications work") {
     val now = AtomicLong(1_000L)
     withFakeDevice(clockMs = { now.get() }) { _, grpc, commands ->
       val channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.port).usePlaintext().build()
@@ -392,8 +248,7 @@ class EmulatorInputAndStreamsTest {
     }
   }
 
-  @Test
-  fun `streamSensor and streamPhysicalModel deliver initial values and live updates`() =
+  test("streamSensor and streamPhysicalModel deliver initial values and live updates") {
     withFakeDevice { _, grpc, _ ->
       val channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.port).usePlaintext().build()
       val sensorCtx = Context.current().withCancellation()
@@ -512,9 +367,9 @@ class EmulatorInputAndStreamsTest {
         channel.shutdownNow()
       }
     }
+  }
 
-  @Test
-  fun `unary getLogcat supports Text and Parsed formats with start and next cursor`() =
+  test("unary getLogcat supports Text and Parsed formats with start and next cursor") {
     withFakeDevice { _, grpc, _ ->
       val channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.port).usePlaintext().build()
       try {
@@ -562,4 +417,149 @@ class EmulatorInputAndStreamsTest {
         channel.shutdownNow()
       }
     }
+  }
+}
+
+private fun freePort(): Int =
+  ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+
+private fun bearer(token: String): CallCredentials =
+  object : CallCredentials() {
+    override fun applyRequestMetadata(
+      requestInfo: RequestInfo,
+      appExecutor: Executor,
+      applier: MetadataApplier,
+    ) {
+      val headers = Metadata()
+      headers.put(
+        Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER),
+        "Bearer $token",
+      )
+      applier.apply(headers)
+    }
+  }
+
+private fun withFakeDevice(
+  clockMs: () -> Long = System::currentTimeMillis,
+  block: (device: VirtualDevice, grpc: EmulatorGrpc, commands: () -> List<JsonObject>) -> Unit,
+) {
+  val dir = Files.createTempDirectory("emu-input-streams-test").toFile()
+  val logFile = File(dir, "commands.jsonl")
+  val script = File(dir, "fake_sim.py")
+  script.writeText(
+    """
+    import json, sys
+
+    log_path = sys.argv[1]
+    state = {
+        "screen": "on",
+        "posture": "flat",
+        "hingeAngle": 180.0,
+        "sensors": {"light": [400.0], "temperature": [21.5]},
+        "logs": [
+            {"time": "12-05 10:00:00.001", "pid": 4242, "level": "I", "tag": "App", "message": "booted"},
+            {"time": "12-05 10:00:00.002", "pid": 4242, "level": "W", "tag": "Net", "message": "slow"},
+        ],
+    }
+
+    print(json.dumps({"event": "ready"}), flush=True)
+    for raw in sys.stdin:
+        raw = raw.strip()
+        if not raw:
+            continue
+        msg = json.loads(raw)
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(msg) + "\n")
+        cmd = msg.get("cmd")
+        req_id = msg.get("id")
+        result = {}
+        if cmd == "display":
+            result["hinge"] = {"posture": state["posture"], "angle": state["hingeAngle"]}
+            result["rotation"] = 0
+        elif cmd == "fold":
+            if "angle" in msg:
+                a = float(msg["angle"])
+                state["hingeAngle"] = a
+                state["posture"] = "closed" if a < 30 else ("half-opened" if a < 150 else "flat")
+            elif msg.get("value") == "close":
+                state["posture"] = "closed"
+                state["hingeAngle"] = 0.0
+            elif msg.get("value") == "half":
+                state["posture"] = "half-opened"
+                state["hingeAngle"] = 90.0
+            else:
+                state["posture"] = "flat"
+                state["hingeAngle"] = 180.0
+        elif cmd == "sensor":
+            name = msg.get("name", "")
+            if "values" in msg:
+                state["sensors"][name] = msg["values"]
+            result["name"] = name
+            result["values"] = state["sensors"].get(name, [0.0])
+        elif cmd == "key":
+            key = msg.get("key")
+            if key == "POWER":
+                state["screen"] = "off" if state["screen"] == "on" else "on"
+                result["state"] = state["screen"]
+            elif key == "SLEEP":
+                state["screen"] = "ambient"
+                result["state"] = state["screen"]
+            elif key == "WAKEUP":
+                state["screen"] = "on"
+                result["state"] = state["screen"]
+        elif cmd == "logcat":
+            since = int(msg.get("since", 0))
+            sliced = state["logs"][since:]
+            result["entries"] = sliced
+            result["lines"] = [f"{e['time']} {e['pid']} {e['pid']} {e['level']} {e['tag']}: {e['message']}" for e in sliced]
+            result["next"] = len(state["logs"])
+        reply = {"ok": True, "result": result}
+        if req_id is not None:
+            reply["id"] = req_id
+        print(json.dumps(reply), flush=True)
+    """
+      .trimIndent(),
+  )
+
+  val dummyApk = File(dir, "system.apk").apply { writeBytes(ByteArray(0)) }
+  val config =
+    VirtualDevice.Config(
+      consolePort = 5554,
+      avdName = "Test_Phone",
+      sdk = 35,
+      formFactor = ApkFormFactor.PHONE,
+      widthPx = 1080,
+      heightPx = 2400,
+      densityDpi = 420,
+      dir = dir,
+      systemApk = dummyApk,
+      devicePreset = "foldable",
+    )
+  val device =
+    VirtualDevice(
+      config = config,
+      simulatorCommand = { listOf("python3", "-u", script.absolutePath, logFile.absolutePath) },
+      onLine = {},
+      log = {},
+    )
+  val token = "test-token"
+  val grpc = EmulatorGrpc(device, freePort(), token, clockMs = clockMs)
+  try {
+    device.start()
+    device.simulator(10_000)
+    grpc.start()
+    val readCommands = {
+      if (!logFile.exists()) emptyList()
+      else
+        logFile
+          .readLines()
+          .filter { it.isNotBlank() }
+          .map { Json.parseToJsonElement(it).jsonObject }
+    }
+    block(device, grpc, readCommands)
+  } finally {
+    grpc.close()
+    device.stop()
+    dir.deleteRecursively()
+  }
 }

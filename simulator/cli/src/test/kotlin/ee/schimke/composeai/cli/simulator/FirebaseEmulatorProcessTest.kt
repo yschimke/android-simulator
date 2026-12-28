@@ -1,19 +1,17 @@
 package ee.schimke.composeai.cli.simulator
 
 import com.sun.net.httpserver.HttpServer
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class FirebaseEmulatorProcessTest {
-
-  @Test
-  fun parsesFirebaseJsonAndFirebaserc() {
+val FirebaseEmulatorProcessTest by testSuite {
+  test("parses firebase json and firebaserc") {
     val dir = Files.createTempDirectory("firebase-emu-test").toFile()
     try {
       val firebaseJson =
@@ -70,8 +68,7 @@ class FirebaseEmulatorProcessTest {
     }
   }
 
-  @Test
-  fun reusesAlreadyRunningEmulatorHubWithoutSpawningProcess() {
+  test("reuses already running emulator hub without spawning process") {
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     server.createContext("/emulators") { exchange ->
       val body =
@@ -108,8 +105,7 @@ class FirebaseEmulatorProcessTest {
     }
   }
 
-  @Test
-  fun parsesBareServiceSpecsAndFallsBackToNpx() {
+  test("parses bare service specs and falls back to npx") {
     assertEquals(setOf("auth"), FirebaseEmulatorProcess.parseBareServices("auth"))
     assertEquals(
       setOf("auth", "firestore"),
@@ -177,8 +173,7 @@ class FirebaseEmulatorProcessTest {
     }
   }
 
-  @Test
-  fun infersProjectIdFromApkResourcesArsc() {
+  test("infers project id from apk resources arsc") {
     val dir = Files.createTempDirectory("firebase-apk-arsc").toFile()
     try {
       val apk = File(dir, "app.apk")
@@ -193,8 +188,7 @@ class FirebaseEmulatorProcessTest {
     }
   }
 
-  @Test
-  fun bareAuthSpecGeneratesTempFirebaseJsonAndStartsEmulator() {
+  test("bare auth spec generates temp firebase json and starts emulator") {
     val dir = Files.createTempDirectory("firebase-bare-auth").toFile()
     val capturedArgs = File(dir, "args.txt")
     val fakeFirebase =
@@ -250,103 +244,103 @@ class FirebaseEmulatorProcessTest {
       dir.deleteRecursively()
     }
   }
+}
 
-  private fun buildStringResourceArsc(name: String, value: String): ByteArray {
-    fun utf8Pool(strings: List<String>): ByteArray {
-      val headerSize = 28
-      val offsets = IntArray(strings.size)
-      val data = java.io.ByteArrayOutputStream()
-      for ((idx, s) in strings.withIndex()) {
-        offsets[idx] = data.size()
-        val utf8 = s.toByteArray(StandardCharsets.UTF_8)
-        data.write(s.length)
-        data.write(utf8.size)
-        data.write(utf8)
-        data.write(0)
-      }
-      while (data.size() % 4 != 0) data.write(0)
-      val stringsStart = headerSize + strings.size * 4
-      val totalSize = stringsStart + data.size()
-      val buf = java.nio.ByteBuffer.allocate(totalSize).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-      buf.putShort(0x0001.toShort())
-      buf.putShort(headerSize.toShort())
-      buf.putInt(totalSize)
-      buf.putInt(strings.size)
-      buf.putInt(0)
-      buf.putInt(0x00000100) // UTF8_FLAG
-      buf.putInt(stringsStart)
-      buf.putInt(0)
-      for (o in offsets) buf.putInt(o)
-      buf.put(data.toByteArray())
-      return buf.array()
+private fun buildStringResourceArsc(name: String, value: String): ByteArray {
+  fun utf8Pool(strings: List<String>): ByteArray {
+    val headerSize = 28
+    val offsets = IntArray(strings.size)
+    val data = java.io.ByteArrayOutputStream()
+    for ((idx, s) in strings.withIndex()) {
+      offsets[idx] = data.size()
+      val utf8 = s.toByteArray(StandardCharsets.UTF_8)
+      data.write(s.length)
+      data.write(utf8.size)
+      data.write(utf8)
+      data.write(0)
+    }
+    while (data.size() % 4 != 0) data.write(0)
+    val stringsStart = headerSize + strings.size * 4
+    val totalSize = stringsStart + data.size()
+    val buf = java.nio.ByteBuffer.allocate(totalSize).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    buf.putShort(0x0001.toShort())
+    buf.putShort(headerSize.toShort())
+    buf.putInt(totalSize)
+    buf.putInt(strings.size)
+    buf.putInt(0)
+    buf.putInt(0x00000100) // UTF8_FLAG
+    buf.putInt(stringsStart)
+    buf.putInt(0)
+    for (o in offsets) buf.putInt(o)
+    buf.put(data.toByteArray())
+    return buf.array()
+  }
+
+  val globalPool = utf8Pool(listOf(value))
+  val typePool = utf8Pool(listOf("string"))
+  val keyPool = utf8Pool(listOf(name))
+
+  val typeHeaderSize = 84
+  val entriesStart = typeHeaderSize + 4
+  val typeTotal = entriesStart + 16
+  val typeChunk =
+    java.nio.ByteBuffer.allocate(typeTotal).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+      putShort(0x0201.toShort())
+      putShort(typeHeaderSize.toShort())
+      putInt(typeTotal)
+      put(1.toByte()) // typeId = 1 (string)
+      put(0.toByte())
+      putShort(0)
+      putInt(1) // entryCount
+      putInt(entriesStart)
+      putInt(64) // ResTable_config size
+      position(typeHeaderSize)
+      putInt(0) // entry 0 offset
+      position(entriesStart)
+      putShort(8.toShort()) // entrySize
+      putShort(0.toShort()) // flags
+      putInt(0) // keyIdx = 0 ("project_id")
+      putShort(8.toShort()) // Res_value size
+      put(0.toByte())
+      put(0x03.toByte()) // TYPE_STRING
+      putInt(0) // global string index 0
     }
 
-    val globalPool = utf8Pool(listOf(value))
-    val typePool = utf8Pool(listOf("string"))
-    val keyPool = utf8Pool(listOf(name))
+  val pkgHeaderSize = 288
+  val typeStringsOffset = pkgHeaderSize
+  val keyStringsOffset = typeStringsOffset + typePool.size
+  val pkgBody =
+    java.io.ByteArrayOutputStream().apply {
+      write(typePool)
+      write(keyPool)
+      write(typeChunk.array())
+    }
+  val pkgTotal = pkgHeaderSize + pkgBody.size()
+  val pkgBuf =
+    java.nio.ByteBuffer.allocate(pkgTotal).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+      putShort(0x0200.toShort())
+      putShort(pkgHeaderSize.toShort())
+      putInt(pkgTotal)
+      putInt(0x7f)
+      position(268)
+      putInt(typeStringsOffset)
+      putInt(1)
+      putInt(keyStringsOffset)
+      putInt(1)
+      position(pkgHeaderSize)
+      put(pkgBody.toByteArray())
+    }
 
-    val typeHeaderSize = 84
-    val entriesStart = typeHeaderSize + 4
-    val typeTotal = entriesStart + 16
-    val typeChunk =
-      java.nio.ByteBuffer.allocate(typeTotal).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
-        putShort(0x0201.toShort())
-        putShort(typeHeaderSize.toShort())
-        putInt(typeTotal)
-        put(1.toByte()) // typeId = 1 (string)
-        put(0.toByte())
-        putShort(0)
-        putInt(1) // entryCount
-        putInt(entriesStart)
-        putInt(64) // ResTable_config size
-        position(typeHeaderSize)
-        putInt(0) // entry 0 offset
-        position(entriesStart)
-        putShort(8.toShort()) // entrySize
-        putShort(0.toShort()) // flags
-        putInt(0) // keyIdx = 0 ("project_id")
-        putShort(8.toShort()) // Res_value size
-        put(0.toByte())
-        put(0x03.toByte()) // TYPE_STRING
-        putInt(0) // global string index 0
-      }
-
-    val pkgHeaderSize = 288
-    val typeStringsOffset = pkgHeaderSize
-    val keyStringsOffset = typeStringsOffset + typePool.size
-    val pkgBody =
-      java.io.ByteArrayOutputStream().apply {
-        write(typePool)
-        write(keyPool)
-        write(typeChunk.array())
-      }
-    val pkgTotal = pkgHeaderSize + pkgBody.size()
-    val pkgBuf =
-      java.nio.ByteBuffer.allocate(pkgTotal).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
-        putShort(0x0200.toShort())
-        putShort(pkgHeaderSize.toShort())
-        putInt(pkgTotal)
-        putInt(0x7f)
-        position(268)
-        putInt(typeStringsOffset)
-        putInt(1)
-        putInt(keyStringsOffset)
-        putInt(1)
-        position(pkgHeaderSize)
-        put(pkgBody.toByteArray())
-      }
-
-    val tableTotal = 12 + globalPool.size + pkgTotal
-    return java.nio.ByteBuffer.allocate(tableTotal)
-      .order(java.nio.ByteOrder.LITTLE_ENDIAN)
-      .apply {
-        putShort(0x0002.toShort())
-        putShort(12.toShort())
-        putInt(tableTotal)
-        putInt(1)
-        put(globalPool)
-        put(pkgBuf.array())
-      }
-      .array()
-  }
+  val tableTotal = 12 + globalPool.size + pkgTotal
+  return java.nio.ByteBuffer.allocate(tableTotal)
+    .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    .apply {
+      putShort(0x0002.toShort())
+      putShort(12.toShort())
+      putInt(tableTotal)
+      putInt(1)
+      put(globalPool)
+      put(pkgBuf.array())
+    }
+    .array()
 }

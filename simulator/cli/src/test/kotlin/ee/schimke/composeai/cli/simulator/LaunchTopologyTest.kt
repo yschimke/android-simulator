@@ -1,19 +1,14 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class LaunchTopologyTest {
-
-  private fun app(device: String, name: String) =
-    LaunchTopology.App(device, File("/apks/$name.apk"))
-
-  @Test
-  fun `an app spec is a device and an apk`() {
+val LaunchTopologyTest by testSuite {
+  test("an app spec is a device and an apk") {
     val parsed = LaunchTopology.parse("watch:/tmp/w.apk")
     assertEquals("watch", parsed.device)
     assertEquals(File("/tmp/w.apk"), parsed.apk)
@@ -22,16 +17,14 @@ class LaunchTopologyTest {
     assertFailsWith<IllegalArgumentException> { LaunchTopology.parse("Phone:/tmp/w.apk") }
   }
 
-  @Test
-  fun `watch names are watches`() {
+  test("watch names are watches") {
     assertTrue(LaunchTopology.isWatch("watch"))
     assertTrue(LaunchTopology.isWatch("watch-2"))
     assertFalse(LaunchTopology.isWatch("phone"))
     assertFalse(LaunchTopology.isWatch("watchtower"))
   }
 
-  @Test
-  fun `device names hint at their form factor`() {
+  test("device names hint at their form factor") {
     assertEquals(ApkFormFactor.WEAR, LaunchTopology.formFactorHint("watch"))
     assertEquals(ApkFormFactor.WEAR, LaunchTopology.formFactorHint("watch-2"))
     assertEquals(ApkFormFactor.TV, LaunchTopology.formFactorHint("tv"))
@@ -46,16 +39,14 @@ class LaunchTopologyTest {
     assertEquals(null, LaunchTopology.formFactorHint("livingroom"))
   }
 
-  @Test
-  fun `a pair keeps its phone and watch names`() {
+  test("a pair keeps its phone and watch names") {
     val apps = listOf(app("phone", "a"), app("watch", "w"))
     val (names, aliases) = LaunchTopology.names(apps) { it.nameWithoutExtension }
     assertEquals(listOf("phone", "watch"), names)
     assertEquals(mapOf("a" to "phone", "w" to "watch"), aliases)
   }
 
-  @Test
-  fun `apps sharing a device are named by package, the device naming the first`() {
+  test("apps sharing a device are named by package, the device naming the first") {
     val apps = listOf(app("phone", "a"), app("phone", "b"), app("watch", "a"), app("watch", "c"))
     val (names, aliases) = LaunchTopology.names(apps) { it.nameWithoutExtension }
     assertEquals(listOf("phone/a", "phone/b", "watch/a", "watch/c"), names)
@@ -71,8 +62,7 @@ class LaunchTopologyTest {
     assertEquals(listOf("phone", "watch"), LaunchTopology.devices(apps))
   }
 
-  @Test
-  fun `an app's other processes follow it, lazy, named by process`() {
+  test("an app's other processes follow it, lazy, named by process") {
     val apps =
       LaunchTopology.withProcesses(listOf(app("phone", "a"), app("phone", "b"))) {
         if (it.nameWithoutExtension == "a") listOf("a", "a:remote", "a.sync") else listOf("b")
@@ -96,15 +86,13 @@ class LaunchTopologyTest {
     assertEquals(apps.subList(0, 3), LaunchTopology.processesOf(apps, apps[2]))
   }
 
-  @Test
-  fun `one package twice on a device is refused`() {
+  test("one package twice on a device is refused") {
     assertFailsWith<IllegalArgumentException> {
       LaunchTopology.names(listOf(app("phone", "a"), app("phone", "a"))) { it.nameWithoutExtension }
     }
   }
 
-  @Test
-  fun `a device's name follows the app on its screen`() {
+  test("a device's name follows the app on its screen") {
     val apps = listOf(app("phone", "a"), app("phone", "b"), app("watch", "w"))
     val (names, aliases) = LaunchTopology.names(apps) { it.nameWithoutExtension }
     val screens = LaunchTopology.Screens(apps, names, aliases)
@@ -121,8 +109,7 @@ class LaunchTopologyTest {
     assertEquals("phone/b", screens.aliases["phone"])
   }
 
-  @Test
-  fun `a backend runs a device other than the first on apksim`() {
+  test("a backend runs a device other than the first on apksim") {
     val apps = listOf(app("phone", "a"), app("watch", "w"))
     assertEquals(
       mapOf("watch" to LaunchTopology.APKSIM),
@@ -134,8 +121,7 @@ class LaunchTopologyTest {
     }
   }
 
-  @Test
-  fun `an apksim device runs exactly one app, started at launch`() {
+  test("an apksim device runs exactly one app, started at launch") {
     val two = listOf(app("phone", "a"), app("watch", "w"), app("watch", "x"))
     assertFailsWith<IllegalArgumentException> {
       LaunchTopology.backends(listOf("watch=apksim"), two)
@@ -146,8 +132,7 @@ class LaunchTopologyTest {
     }
   }
 
-  @Test
-  fun `apksim runs phones, watches, tvs and cars, and refuses the rest`() {
+  test("apksim runs phones, watches, tvs and cars, and refuses the rest") {
     assertEquals("phone", LaunchTopology.apksimProfile(ApkFormFactor.PHONE))
     assertEquals("wear", LaunchTopology.apksimProfile(ApkFormFactor.WEAR))
     assertEquals("tv", LaunchTopology.apksimProfile(ApkFormFactor.TV))
@@ -157,3 +142,5 @@ class LaunchTopologyTest {
     }
   }
 }
+
+private fun app(device: String, name: String) = LaunchTopology.App(device, File("/apks/$name.apk"))

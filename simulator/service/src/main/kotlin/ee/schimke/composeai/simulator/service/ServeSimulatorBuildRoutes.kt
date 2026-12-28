@@ -974,6 +974,10 @@ internal fun Route.installSimulatorBuildRoutes(
           allowedParents = emptyList(),
           sdks = withContext(Dispatchers.IO) { sessions.runtime.sdks() },
           backends = withContext(Dispatchers.IO) { sessions.runtime.backends() },
+          automaticBackend =
+            withContext(Dispatchers.IO) {
+              sessions.choosesBackend(builds.getProject(build.project)?.config?.backend)
+            },
           label = build.label(),
           modes = build.modes,
           signInPath = signIn?.startPath,

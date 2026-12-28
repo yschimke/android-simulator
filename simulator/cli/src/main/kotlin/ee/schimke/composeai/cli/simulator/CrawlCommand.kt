@@ -153,7 +153,7 @@ internal class CrawlCommand(private val args: List<String>) {
 
       --max-actions <n>  taps and swipes to spend, replays included (default 150)
       --max-depth <n>    explore screens up to this many actions from the start (default 4)
-      --backend <b>      robolectric (default, or ANDROID_SIMULATOR_BACKEND), or apksim: the Android CLI's experimental
+      --backend <b>      aglose or robolectric (the default is any launch's), or apksim: the Android CLI's experimental
                          `android apksim` (the real framework), through `apksim-bridge
                          --keep-alive`, in a fresh instance removed afterwards; or aglose:
                          aglose's apksim, also experimental

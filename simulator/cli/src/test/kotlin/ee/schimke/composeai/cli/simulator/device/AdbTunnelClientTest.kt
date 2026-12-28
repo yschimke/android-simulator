@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.device
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
@@ -11,8 +12,6 @@ import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
-import kotlin.test.AfterTest
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -20,13 +19,59 @@ import kotlin.test.assertNull
 /**
  * The device's end of a host's adb tunnel: one spare connection, always, and each used one served.
  */
-class AdbTunnelClientTest {
-  private val dir: File = Files.createTempDirectory(Path.of("/tmp"), "adb").toFile()
-  private val socket = File(dir, "adb.sock")
-  private val host =
+val AdbTunnelClientTest by testSuite {
+  testFixture { AdbTunnelClientFixture() } closeWith
+    {
+      cleanUp()
+    } asContextForEach
+    {
+      test("a spare is served from its first byte, and another takes its place") {
+        AdbTunnelClient(
+            socket,
+            { input, output ->
+              val got = input.readNBytes(4)
+              output.write(got.reversedArray())
+            },
+          )
+          .start()
+          .use {
+            val first = next()
+            assertNull(arrived.poll(300, TimeUnit.MILLISECONDS), "one spare, until it is used")
+            first.write(ByteBuffer.wrap("CNXN".toByteArray()))
+            val second = next()
+            val reply = ByteBuffer.allocate(4)
+            while (reply.hasRemaining() && first.read(reply) >= 0) Unit
+            assertEquals("NXNC", String(reply.array()))
+
+            // Dropped before it was used: replaced all the same.
+            second.close()
+            next()
+          }
+      }
+
+      test("with no host to call it gives up") {
+        host.close()
+        val said = LinkedBlockingQueue<String>()
+        AdbTunnelClient(socket, { _, _ -> }) { said += it }
+          .start()
+          .use {
+            assertNotNull(said.poll(5, TimeUnit.SECONDS))
+            assertNull(said.poll(500, TimeUnit.MILLISECONDS))
+          }
+      }
+    }
+}
+
+private class AdbTunnelClientFixture {
+  val dir: File = Files.createTempDirectory(Path.of("/tmp"), "adb").toFile()
+
+  val socket = File(dir, "adb.sock")
+
+  val host =
     ServerSocketChannel.open(StandardProtocolFamily.UNIX)
       .bind(UnixDomainSocketAddress.of(socket.toPath()))
-  private val arrived = LinkedBlockingQueue<SocketChannel>()
+
+  val arrived = LinkedBlockingQueue<SocketChannel>()
 
   init {
     thread(isDaemon = true) {
@@ -34,48 +79,10 @@ class AdbTunnelClientTest {
     }
   }
 
-  @AfterTest
   fun cleanUp() {
     host.close()
     dir.deleteRecursively()
   }
 
-  private fun next() = assertNotNull(arrived.poll(5, TimeUnit.SECONDS), "a spare connection")
-
-  @Test
-  fun `a spare is served from its first byte, and another takes its place`() {
-    AdbTunnelClient(
-        socket,
-        { input, output ->
-          val got = input.readNBytes(4)
-          output.write(got.reversedArray())
-        },
-      )
-      .start()
-      .use {
-        val first = next()
-        assertNull(arrived.poll(300, TimeUnit.MILLISECONDS), "one spare, until it is used")
-        first.write(ByteBuffer.wrap("CNXN".toByteArray()))
-        val second = next()
-        val reply = ByteBuffer.allocate(4)
-        while (reply.hasRemaining() && first.read(reply) >= 0) Unit
-        assertEquals("NXNC", String(reply.array()))
-
-        // Dropped before it was used: replaced all the same.
-        second.close()
-        next()
-      }
-  }
-
-  @Test
-  fun `with no host to call it gives up`() {
-    host.close()
-    val said = LinkedBlockingQueue<String>()
-    AdbTunnelClient(socket, { _, _ -> }) { said += it }
-      .start()
-      .use {
-        assertNotNull(said.poll(5, TimeUnit.SECONDS))
-        assertNull(said.poll(500, TimeUnit.MILLISECONDS))
-      }
-  }
+  fun next() = assertNotNull(arrived.poll(5, TimeUnit.SECONDS), "a spare connection")
 }

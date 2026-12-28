@@ -1,19 +1,17 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class DwfRuntimeCommandTest {
-
-  @Test
-  fun `installLocalApk validates runtime manifest and caches metadata`() {
+val DwfRuntimeCommandTest by testSuite {
+  test("installLocalApk validates runtime manifest and caches metadata") {
     val cacheDir = Files.createTempDirectory("dwf-runtime-cache-").toFile()
     val validApk = Files.createTempFile("FakeDwfRuntime-", ".apk").toFile()
     val wffNoDexApk = Files.createTempFile("ResourceOnlyWff-", ".apk").toFile()
@@ -75,8 +73,7 @@ class DwfRuntimeCommandTest {
     }
   }
 
-  @Test
-  fun `pullFromAdb discovers runtime package and caches pulled apk`() {
+  test("pullFromAdb discovers runtime package and caches pulled apk") {
     val cacheDir = Files.createTempDirectory("dwf-runtime-adb-").toFile()
     val remoteSourceApk = Files.createTempFile("AdbPulledRuntime-", ".apk").toFile()
     try {
@@ -138,10 +135,11 @@ class DwfRuntimeCommandTest {
       cacheDir.deleteRecursively()
     }
   }
+}
 
-  private fun writeTestRuntimeApk(target: File, pkg: String, includeDex: Boolean) {
-    val manifest =
-      """
+private fun writeTestRuntimeApk(target: File, pkg: String, includeDex: Boolean) {
+  val manifest =
+    """
       <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$pkg">
         <application>
           <service android:name=".WatchFaceControlService">
@@ -152,16 +150,15 @@ class DwfRuntimeCommandTest {
         </application>
       </manifest>
       """
-        .trimIndent()
-    ZipOutputStream(target.outputStream()).use { zos ->
-      zos.putNextEntry(ZipEntry("AndroidManifest.xml"))
-      zos.write(manifest.toByteArray(Charsets.UTF_8))
+      .trimIndent()
+  ZipOutputStream(target.outputStream()).use { zos ->
+    zos.putNextEntry(ZipEntry("AndroidManifest.xml"))
+    zos.write(manifest.toByteArray(Charsets.UTF_8))
+    zos.closeEntry()
+    if (includeDex) {
+      zos.putNextEntry(ZipEntry("classes.dex"))
+      zos.write(byteArrayOf(0x64, 0x65, 0x78, 0x0A))
       zos.closeEntry()
-      if (includeDex) {
-        zos.putNextEntry(ZipEntry("classes.dex"))
-        zos.write(byteArrayOf(0x64, 0x65, 0x78, 0x0A))
-        zos.closeEntry()
-      }
     }
   }
 }

@@ -8,7 +8,7 @@ prices, ads and cards are made up.
 | Part | Clients | Commands |
 | --- | --- | --- |
 | `location` | fused location, geofences, detected activity | `gms-location` |
-| `messaging` | Firebase Cloud Messaging's token | (`push` is apksim's) |
+| `messaging` | Firebase Cloud Messaging: the token, and messages | `fcm` |
 | `signin` | `GoogleSignIn`, `Identity`, Credential Manager, passkeys, Restore Credentials | `google` |
 | `store` | Play Billing, in-app updates, reviews, Play Integrity | `billing`, `update`, `review`, `integrity` |
 | `maps` | Google Maps | `map` |
@@ -21,6 +21,10 @@ prices, ads and cards are made up.
 
 [SERVICES.md](SERVICES.md) has each part in detail: its commands, what was guessed and what is not there. The
 Wearable Data Layer is apksim's own (`--experimental-gms-wearable`), which `aglose-bridge` passes beside this.
+
+On a watch, `play/wear/WearCompanion` answers for the Wear OS companion's two services that
+`androidx.wear:wear-phone-interactions` binds: notification bridging keeps what the app asks and does nothing with it, and a
+sign-in on the phone says that no phone is connected.
 
 **How it is put together.** `PlayServicesPlugin` installs the parts. `gms/` is what they share: the service
 broker's handshake (`GmsBinder`), Google's packages and certificate (`GmsPackages`), its parcel format

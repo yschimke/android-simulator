@@ -99,11 +99,11 @@ internal class DesktopBroker(
   fun onEvent(event: JsonObject): Boolean {
     val handler: (JsonObject) -> Unit =
       when (event.string("event")) {
-        "handoff" -> ::handoff
-        "pick" -> ::pick
-        "clipboard" -> ::clipboard
-        "camera" -> ::camera
-        "microphone" -> ::microphone
+        HANDOFF -> ::handoff
+        PICK -> ::pick
+        CLIPBOARD -> ::clipboard
+        CAMERA -> ::camera
+        MICROPHONE -> ::microphone
         else -> return false
       }
     worker.execute { runCatching { handler(event) }.onFailure { host.notice("${it.message}") } }
@@ -491,6 +491,15 @@ internal class DesktopBroker(
   }
 
   companion object {
+    private const val HANDOFF = "handoff"
+    private const val PICK = "pick"
+    private const val CLIPBOARD = "clipboard"
+    private const val CAMERA = "camera"
+    private const val MICROPHONE = "microphone"
+
+    /** The events that [onEvent] takes: a session passes on no others. */
+    val EVENTS = listOf(HANDOFF, PICK, CLIPBOARD, CAMERA, MICROPHONE)
+
     const val ACTION_VIEW = "android.intent.action.VIEW"
     const val ACTION_SEND = "android.intent.action.SEND"
     const val ACTION_SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE"

@@ -8,8 +8,8 @@ import kotlinx.serialization.json.JsonObject
  * apksim-bridge`, in place of the simulator's JVM. It answers the same control channel, less what
  * apksim cannot do, which its `ready` event's `capabilities` say.
  *
- * The app has no network: apksim connects as the process does, and the jail has nothing to connect
- * to but the proxy socket, which it knows nothing of.
+ * The app's network is the simulator's own: none, or the jail's proxy and the hosts that lets it
+ * reach.
  */
 public object AppSimulatorApksim {
   /** What [AppSimulatorHost.apksimHome]'s backend is called, here and in its `ready` event. */
@@ -88,6 +88,7 @@ public object AppSimulatorApksim {
             setup = launch.setups[app.device],
             home = place.home,
             tmp = place.tmp,
+            proxySocket = place.proxySocket,
           ),
         reads = setOf(android(cli)),
         readAt = provision(cli, place.home),
@@ -123,12 +124,13 @@ public object AppSimulatorApksim {
     setup: AppSimulatorDeviceSetup?,
     home: File,
     tmp: File,
+    proxySocket: String?,
   ): List<String> = buildList {
     add("/usr/bin/env")
     // ApksimCli.ANDROID_ENV, in the CLI's module.
     add("ANDROID_SIMULATOR_APKSIM_ANDROID=${android.path}")
     add("TMPDIR=${tmp.path}")
-    addAll(AppSimulatorBridge.jvm(java, BRIDGE_HEAP, cliJars, home, tmp))
+    addAll(AppSimulatorBridge.jvm(java, BRIDGE_HEAP, cliJars, home, tmp, proxySocket))
     addAll(listOf("apksim-bridge", apk.path, "--headless", "--relaunch", "--instance", INSTANCE))
     addAll(listOf("--profile", PRESETS[setup?.preset] ?: PROFILES.getValue(device)))
     if (setup?.preset == null) setup?.qualifiers?.let { addAll(listOf("--qualifiers", it)) }

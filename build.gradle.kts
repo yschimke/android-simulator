@@ -2,6 +2,7 @@ plugins {
   base
   alias(libs.plugins.kotlin.jvm) apply false
   alias(libs.plugins.kotlin.serialization) apply false
+  alias(libs.plugins.testballoon) apply false
   alias(libs.plugins.ktfmt) apply false
   alias(libs.plugins.android.application) apply false
   alias(libs.plugins.compose.compiler) apply false
@@ -60,6 +61,7 @@ subprojects {
   // Central mirror so they don't hit repo.maven.apache.org HTTP 429s. Any module/test that
   // explicitly configures robolectric.dependency.repo.url (e.g. host-natives/verify) keeps it.
   if (providers.environmentVariable("GITHUB_ACTIONS").orNull == "true") {
+    // test-only: begin
     tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
       if (!systemProperties.containsKey("robolectric.dependency.repo.url")) {
         systemProperty(
@@ -68,5 +70,6 @@ subprojects {
         )
       }
     }
+    // test-only: end
   }
 }

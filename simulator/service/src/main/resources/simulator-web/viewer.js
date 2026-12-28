@@ -193,15 +193,20 @@
   // What else can run the app, beside the simulator ("Simulator", which has every feature here): a
   // session is then one device, and its lane says what that backend can do. `?backend=<id>` picks it.
   const BACKENDS = cfg.backends || [];
+  // Where the server chooses, the page leaves it to: the menu is there with `?backend=` in the URL
+  // only, and has the simulator by name.
+  const AUTOMATIC = !!cfg.automaticBackend;
+  const offersBackends = () => BACKENDS.length > 0 && (!AUTOMATIC || params.has('backend'));
   const chosenBackend = () => BACKENDS.find((b) => b.id === $('sim-backend').value);
   function initBackends() {
-    if (!BACKENDS.length) return;
+    if (!offersBackends()) return;
     const sel = $('sim-backend');
-    sel.appendChild(new Option('Simulator', ''));
+    sel.appendChild(new Option(AUTOMATIC ? 'Automatic' : 'Simulator', ''));
+    if (AUTOMATIC) sel.appendChild(new Option('Simulator', 'simulator'));
     BACKENDS.forEach((b) => { const o = new Option(b.label, b.id); o.title = b.summary; sel.appendChild(o); });
-    if (BACKENDS.some((b) => b.id === params.get('backend'))) sel.value = params.get('backend');
+    if (Array.from(sel.options).some((o) => o.value === params.get('backend'))) sel.value = params.get('backend');
     sel.onchange = () => {
-      if (sel.value) params.set('backend', sel.value); else params.delete('backend');
+      if (sel.value) params.set('backend', sel.value); else if (AUTOMATIC) params.set('backend', ''); else params.delete('backend');
       history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + location.hash);
       describeBackend(); initPlan(planModes, available.find((d) => plan.get(d).shown));
     };
@@ -622,7 +627,7 @@
     const devices = startBody();
     const mode = devices ? undefined : ($('sim-mode').value || params.get('mode') || undefined);
     renderPlan();
-    const version = chosenVersion(), backend = (chosenBackend() || {}).id;
+    const version = chosenVersion(), backend = $('sim-backend').value || undefined;
     let r;
     try {
       r = await fetch(cfg.startPath || (cfg.api + '/apps/' + encodeURIComponent(cfg.appId) + '/sessions'), {
@@ -2101,7 +2106,7 @@ if (s.canvas) {
     resetPlan();
     setModes(Array.from($('sim-mode').options).map((o) => o.value));
     setVersions(versionMenu.versions, versionMenu.builds, versionMenu.appId);
-    $('sim-backend-wrap').hidden = !BACKENDS.length; keepShown();
+    $('sim-backend-wrap').hidden = !offersBackends(); keepShown();
     say(reason || 'The session ended.');
     pending.forEach((resolve) => resolve({ ok: false, error: 'the session ended' })); pending.clear();
     toParent('ended', { stage: m.stage, code: m.code, reason });

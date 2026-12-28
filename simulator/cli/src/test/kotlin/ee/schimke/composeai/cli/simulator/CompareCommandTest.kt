@@ -1,20 +1,18 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
 import javax.imageio.ImageIO
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 
-class CompareCommandTest {
-
-  @Test
-  fun `the simulator gets apksim's dp size and density`() {
+val CompareCommandTest by testSuite {
+  test("the simulator gets apksim's dp size and density") {
     val ready =
       Json.parseToJsonElement(
           """{"event":"ready","display":{"width":1080,"height":2400,"densityDpi":420,"widthDp":411,"heightDp":914}}""",
@@ -27,8 +25,7 @@ class CompareCommandTest {
     assertEquals("w320dp-h533dp-240dpi", CompareCommand.qualifiersFor(pixelsOnly))
   }
 
-  @Test
-  fun `texts are every text and desc in a hierarchy`() {
+  test("texts are every text and desc in a hierarchy") {
     val hierarchy =
       Json.parseToJsonElement(
         """{"nodes":[{"text":"Inbox","children":[{"desc":"Photos"},{"text":"  "}]},
@@ -37,8 +34,7 @@ class CompareCommandTest {
     assertEquals(setOf("Inbox", "Photos", "Player"), CompareCommand.textsOf(hierarchy))
   }
 
-  @Test
-  fun `the pixel difference scales the second image and marks where they differ`() {
+  test("the pixel difference scales the second image and marks where they differ") {
     val dir = Files.createTempDirectory("compare").toFile()
     fun png(name: String, width: Int, height: Int, paint: (Int, Int) -> Color): File {
       val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)

@@ -8,8 +8,8 @@ import kotlinx.serialization.json.JsonObject
  * `android-simulator <apk> --backend aglose`, in place of the simulator's JVM. It answers the same
  * control channel, less what apksim cannot do, which its `ready` event's `capabilities` say.
  *
- * [AppSimulatorApksim] is the Android CLI's apksim, which is unrelated. The app has no network, as
- * there.
+ * [AppSimulatorApksim] is the Android CLI's apksim, which is unrelated. The app's network is the
+ * simulator's own: none, or the jail's proxy and the hosts that lets it reach.
  */
 public object AppSimulatorAglose {
   /** What [AppSimulatorHost.agloseApksim]'s backend is called, here and on the command line. */
@@ -26,6 +26,9 @@ public object AppSimulatorAglose {
   public val devices: Set<AppSimulatorDevice> =
     SIZED + setOf(AppSimulatorDevice.CAR, AppSimulatorDevice.XR, AppSimulatorDevice.GLIMMER)
 
+  /** The networks `--backend aglose` starts on. */
+  private val NETWORKS = setOf("wifi", "cellular", "offline")
+
   /** The bridge's own heap: it relays, and reads the app's log and its traffic. */
   private const val BRIDGE_HEAP = "192m"
 
@@ -35,6 +38,16 @@ public object AppSimulatorAglose {
     return AppSimulatorBridge.unavailableReason(host)
       ?: if (launcher(apksim).canExecute()) null else "$apksim has no apksim"
   }
+
+  /** Whether [host]'s apksim has a home screen on a phone ([AppSimulatorLaunch.launcher]). */
+  public fun hasHomeScreen(host: AppSimulatorHost): Boolean =
+    host.agloseApksim?.let { hasHomeScreen(launcher(it)) } == true
+
+  // An older build has `--launcher` too, which does nothing on a phone.
+  private fun hasHomeScreen(launcher: File): Boolean = runCatching {
+    "-Dapksim.home=true" in launcher.readText()
+  }
+    .getOrDefault(false)
 
   /**
    * Starts [launch]'s one app on apksim; [onEvent] as [AppSimulatorLauncher.start]'s. Its API level
@@ -63,6 +76,12 @@ public object AppSimulatorAglose {
             setup = launch.setups[app.device],
             home = place.home,
             tmp = place.tmp,
+            network = launch.network,
+            systemUi =
+              launch.launcher &&
+                (app.device == AppSimulatorDevice.WATCH ||
+                  app.device == AppSimulatorDevice.PHONE && hasHomeScreen(launcher(apksim))),
+            proxySocket = place.proxySocket,
           ),
         reads = setOf(apksim),
       )
@@ -79,14 +98,20 @@ public object AppSimulatorAglose {
     setup: AppSimulatorDeviceSetup?,
     home: File,
     tmp: File,
+    network: String?,
+    systemUi: Boolean,
+    proxySocket: String?,
   ): List<String> = buildList {
     add("/usr/bin/env")
     // AgloseBridge.LAUNCHER_ENV, in the CLI's module.
     add("ANDROID_SIMULATOR_AGLOSE_APKSIM=${launcher.path}")
     add("TMPDIR=${tmp.path}")
-    addAll(AppSimulatorBridge.jvm(java, BRIDGE_HEAP, cliJars, home, tmp))
+    addAll(AppSimulatorBridge.jvm(java, BRIDGE_HEAP, cliJars, home, tmp, proxySocket))
     addAll(listOf(apk.path, "--backend", ID, "--control", "stdio", "--headless", "--relaunch"))
+    if (systemUi) add("--launcher")
     addAll(listOf("--form-factor", device.formFactor))
+    // Its other kinds of network (a VPN, a captive portal) apksim does not start on: Wi-Fi there.
+    network?.let { addAll(listOf("--network", if (it in NETWORKS) it else "wifi")) }
     if (device !in SIZED) return@buildList
     val preset = setup?.preset
     if (preset != null) addAll(listOf("--device", preset))

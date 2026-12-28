@@ -58,6 +58,9 @@ permissions:
   contents: read
 
 env:
+  # These runs are about our Robolectric simulator: its shadows, screens and native loaders. A launch
+  # that names no engine is apksim's, which apksim-plugins.yml runs apps on.
+  ANDROID_SIMULATOR_BACKEND: robolectric
   # samples/unity built locally with SimulatorBuild.Build (GameActivity) by Unity 6000.0.85f2, at
   # 3cd6eaa3; arm64-v8a and x86_64.
   SAMPLE_APK_URL: https://github.com/yschimke/android-simulator/releases/download/unity-sample-6000.0.85f2/unity-sample.apk

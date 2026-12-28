@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.simulator.scenario.StoreDeviceClass
 import ee.schimke.composeai.simulator.scenario.StoreLayout
 import ee.schimke.composeai.simulator.scenario.StoreScreenshots
@@ -8,23 +9,11 @@ import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-class StoreCommandTest {
-
-  private fun solidRgb(w: Int, h: Int, color: Color): BufferedImage =
-    BufferedImage(w, h, BufferedImage.TYPE_INT_RGB).apply {
-      createGraphics().apply {
-        this.color = color
-        fillRect(0, 0, w, h)
-        dispose()
-      }
-    }
-
-  @Test
-  fun initScaffoldsFastlaneMultiFormFactorAndAction() {
+val StoreCommandTest by testSuite {
+  test("init scaffolds fastlane multi form factor and action") {
     val dir = createTempDirectory("store-init-fastlane").toFile()
     try {
       val cmd = StoreCommand(listOf("init"))
@@ -57,8 +46,7 @@ class StoreCommandTest {
     }
   }
 
-  @Test
-  fun initScaffoldsAgppGradleTasksAndCorrectPlayListingsPath() {
+  test("init scaffolds agpp gradle tasks and correct play listings path") {
     val dir = createTempDirectory("store-init-agpp").toFile()
     try {
       val cmd = StoreCommand(listOf("init"))
@@ -99,8 +87,7 @@ class StoreCommandTest {
     }
   }
 
-  @Test
-  fun updateRunsEachTargetWithOverridesAndValidatesOutput() {
+  test("update runs each target with overrides and validates output") {
     val dir = createTempDirectory("store-update").toFile()
     try {
       val phoneYaml =
@@ -209,8 +196,7 @@ class StoreCommandTest {
     }
   }
 
-  @Test
-  fun resolveJavaExecutablePrefersJavaHomeOverLauncher() {
+  test("resolve java executable prefers java home over launcher") {
     val dir = java.nio.file.Files.createTempDirectory("store-java-home").toFile()
     try {
       val bin = File(dir, "bin").apply { mkdirs() }
@@ -223,3 +209,12 @@ class StoreCommandTest {
     }
   }
 }
+
+private fun solidRgb(w: Int, h: Int, color: Color): BufferedImage =
+  BufferedImage(w, h, BufferedImage.TYPE_INT_RGB).apply {
+    createGraphics().apply {
+      this.color = color
+      fillRect(0, 0, w, h)
+      dispose()
+    }
+  }

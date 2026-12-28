@@ -95,7 +95,7 @@ public class TileUpdatesWireTest {
     parcelable(data, new byte[] {0x08, 3}, false, null);
     parcelable(data, new byte[] {1, 2, 3}, true, extras);
     data.writeStrongBinder(callback);
-    assertTrue(new TileUpdates.PushBinder(() -> null).transact(2, data, null, IBinder.FLAG_ONEWAY));
+    assertTrue(new TileUpdates.PushBinder((id, content, sent) -> false).transact(2, data, null, IBinder.FLAG_ONEWAY));
     // The app's binder thread is not held up by the main thread.
     assertTrue(answers.isEmpty());
     Shadows.shadowOf(Looper.getMainLooper()).idle();

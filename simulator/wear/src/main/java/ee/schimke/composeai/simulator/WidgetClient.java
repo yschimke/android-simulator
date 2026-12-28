@@ -6,19 +6,16 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Outline;
-import android.os.Binder;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import java.lang.reflect.Field;
-import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
 import org.json.JSONObject;
 
 /**
@@ -30,8 +27,8 @@ import org.json.JSONObject;
  * path). The player gets the watch's health data as the named values the widget reads ({@link
  * SystemData#widgetValues}), and again whenever {@code health} changes them.
  *
- * <p>The request and response are Wire protos, built and read with the app's own Glance Wear
- * classes, reflectively, as {@link TileClient} does for tiles.
+ * <p>The request and response are Wire protos, built and read with the {@link RendererHost}'s
+ * Glance Wear classes, reflectively, as {@link TileClient} does for tiles.
  */
 final class WidgetClient {
 
@@ -205,7 +202,7 @@ final class WidgetClient {
   final ComponentName component;
   final int instanceId;
   private final Application app;
-  private final Navigator navigator;
+  private final RendererHost host;
   private final SystemData systemData;
   private final Listener listener;
   private Object provider;
@@ -224,13 +221,13 @@ final class WidgetClient {
 
   WidgetClient(
       Application app,
-      Navigator navigator,
+      RendererHost host,
       SystemData systemData,
       ComponentName component,
       int instanceId,
       Listener listener) {
     this.app = app;
-    this.navigator = navigator;
+    this.host = host;
     this.systemData = systemData;
     this.component = component;
     this.instanceId = instanceId;
@@ -284,7 +281,7 @@ final class WidgetClient {
   private Object provider() throws ReflectiveOperationException {
     if (provider == null) {
       IBinder binder =
-          navigator.bindForHost(new Intent(TileHost.WIDGET_ACTION).setComponent(component));
+          host.bind(new Intent(TileHost.WIDGET_ACTION).setComponent(component));
       if (binder == null) throw new IllegalStateException(component + " returned no binder");
       provider =
           load(PARCEL + "IWearWidgetProvider$Stub")
@@ -296,7 +293,7 @@ final class WidgetClient {
 
   void release() {
     if (provider == null) return;
-    navigator.unbindService(new Intent(TileHost.WIDGET_ACTION).setComponent(component));
+    host.unbind(new Intent(TileHost.WIDGET_ACTION).setComponent(component));
     provider = null;
   }
 
@@ -361,8 +358,9 @@ final class WidgetClient {
       requests++;
       int asked = ++serial;
       Object callback =
-          callback(
+          host.callback(
               callbackType,
+              "updateWidgetContent",
               content -> {
                 if (asked == serial) content(content);
               });
@@ -450,12 +448,12 @@ final class WidgetClient {
     if (context == null || parent == null) return;
     byte[] document = WidgetOperations.playable(rawDocument);
     try {
-      DwfWatchFaceClient.configureRemoteCoreLimits(loadRemote("core.Limits"));
+      RemoteCoreLimits.raise(loadRemote("core.Limits"));
     } catch (ClassNotFoundException ignored) {
     }
     Class<?> playerType = loadRemote("player.view.RemoteComposePlayer");
     View view = (View) playerType.getConstructor(Context.class).newInstance(context);
-    SimulatorBitmapLoader.installOnPlayer(playerType, view, SimulatorBitmapLoader.shared());
+    SimulatorBitmapLoader.installOnPlayer(playerType, view, host.images());
     this.document = document;
     player = view;
     SimulatorBitmapLoader.setDocumentNormalized(playerType, view, document);
@@ -633,10 +631,7 @@ final class WidgetClient {
   }
 
   private void fail(Throwable t) {
-    Throwable root = t;
-    while (root instanceof java.lang.reflect.InvocationTargetException && root.getCause() != null) {
-      root = root.getCause();
-    }
+    Throwable root = RendererHost.rootCause(t);
     error = String.valueOf(root);
     System.err.println("compose-preview launch: widget " + component.getClassName() + ": " + error);
     root.printStackTrace();
@@ -649,44 +644,11 @@ final class WidgetClient {
     return (byte[]) adapter.getClass().getMethod("encode", Object.class).invoke(adapter, proto);
   }
 
-  /** The AIDL callback: content goes to [onContent]; the interface version is the AIDL's. */
-  private Object callback(Class<?> type, Consumer<Object> onContent) {
-    Binder binder = new Binder();
-    InvocationHandler handler =
-        (proxy, m, args) -> {
-          switch (m.getName()) {
-            case "updateWidgetContent":
-              onContent.accept(args[0]);
-              return null;
-            case "getInterfaceVersion":
-              {
-                try {
-                  Field version = type.getField("VERSION");
-                  return version.getInt(null);
-                } catch (ReflectiveOperationException e) {
-                  return 1;
-                }
-              }
-            case "asBinder":
-              return binder;
-            case "hashCode":
-              return System.identityHashCode(proxy);
-            case "equals":
-              return proxy == args[0];
-            case "toString":
-              return "WidgetClient.callback";
-            default:
-              return null;
-          }
-        };
-    return Proxy.newProxyInstance(app.getClassLoader(), new Class<?>[] {type}, handler);
-  }
-
   private Class<?> load(String name) throws ClassNotFoundException {
-    return Class.forName(name, true, app.getClassLoader());
+    return Class.forName(name, true, host.classes());
   }
 
   private Class<?> loadRemote(String suffix) throws ClassNotFoundException {
-    return RemoteComposeClasses.load(app.getClassLoader(), suffix);
+    return RemoteComposeClasses.load(host.classes(), suffix);
   }
 }

@@ -1,9 +1,9 @@
 package ee.schimke.composeai.simulator.launch.sandbox
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -11,10 +11,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** [HostApprovals] on its own: who is asked, when, and what each answer covers. */
-class HostApprovalsTest {
-
-  @Test
-  fun `connections to one host share one question, answered by a grant`() {
+val HostApprovalsTest by testSuite {
+  test("connections to one host share one question, answered by a grant") {
     val asked = CopyOnWriteArrayList<HostApprovals.Request>()
     val approvals = HostApprovals(onRequest = { asked += it }, waitMs = 10_000)
     val first = CompletableFuture.supplyAsync { approvals.await("API.Example.com.", 443) }
@@ -32,8 +30,7 @@ class HostApprovalsTest {
     )
   }
 
-  @Test
-  fun `a grant covers subdomains, a deny only its own name, and outranks a parent's grant`() {
+  test("a grant covers subdomains, a deny only its own name, and outranks a parent's grant") {
     val approvals = HostApprovals(waitMs = 10)
     approvals.grant("example.com")
     assertTrue(approvals.await("example.com", 443))
@@ -45,8 +42,7 @@ class HostApprovalsTest {
     assertTrue(approvals.await("x.ads.example.com", 443), "a deny is exact")
   }
 
-  @Test
-  fun `an unanswered host times out pending, and a later grant still lets it through`() {
+  test("an unanswered host times out pending, and a later grant still lets it through") {
     val approvals = HostApprovals(waitMs = 20)
     assertFalse(approvals.await("late.example.com", 443))
     assertEquals(
@@ -57,8 +53,7 @@ class HostApprovalsTest {
     assertTrue(approvals.await("late.example.com", 443))
   }
 
-  @Test
-  fun `forget asks again, and a deny answers what waits`() {
+  test("forget asks again, and a deny answers what waits") {
     val asked = CopyOnWriteArrayList<String>()
     val approvals = HostApprovals(onRequest = { asked += it.host }, waitMs = 10_000)
     val waiting = CompletableFuture.supplyAsync { approvals.await("x.example.com", 80) }
@@ -75,16 +70,14 @@ class HostApprovalsTest {
     assertTrue(again.get(5, TimeUnit.SECONDS))
   }
 
-  @Test
-  fun `at most so many hosts wait at once, the rest refused unasked`() {
+  test("at most so many hosts wait at once, the rest refused unasked") {
     val asked = CopyOnWriteArrayList<String>()
     val approvals = HostApprovals(onRequest = { asked += it.host }, waitMs = 1)
     repeat(HostApprovals.MAX_PENDING + 5) { approvals.await("h$it.example.com", 443) }
     assertEquals(HostApprovals.MAX_PENDING, asked.size)
   }
 
-  @Test
-  fun `an IPv6 literal the proxy asked about can be answered`() {
+  test("an IPv6 literal the proxy asked about can be answered") {
     val approvals = HostApprovals(waitMs = 1)
     assertFalse(approvals.await("2001:4860:4860::8888", 443))
     approvals.grant("[2001:4860:4860::8888]")
@@ -94,8 +87,7 @@ class HostApprovalsTest {
     assertFailsWith<IllegalArgumentException> { approvals.grant("2001:db8::zz") }
   }
 
-  @Test
-  fun `an answer applies only while the host is pending`() {
+  test("an answer applies only while the host is pending") {
     val approvals = HostApprovals(waitMs = 1)
     assertFalse(approvals.answer("new.example.com", true, "person"), "never asked")
     approvals.await("a.example.com", 443)
@@ -107,8 +99,7 @@ class HostApprovalsTest {
     assertEquals("person", approvals.decisions.getValue("b.example.com").by)
   }
 
-  @Test
-  fun `only host names are granted`() {
+  test("only host names are granted") {
     val approvals = HostApprovals()
     for (bad in listOf("", "*.example.com", "example.com/path", "http://example.com", "a b")) {
       assertFailsWith<IllegalArgumentException>(bad) { approvals.grant(bad) }

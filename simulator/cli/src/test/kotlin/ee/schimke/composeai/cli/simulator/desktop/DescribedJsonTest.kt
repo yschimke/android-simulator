@@ -1,15 +1,14 @@
 package ee.schimke.composeai.cli.simulator.desktop
 
-import kotlin.test.Test
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertEquals
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-class DescribedJsonTest {
-  @Test
-  fun `nested maps and lists stay JSON`() {
+val DescribedJsonTest by testSuite {
+  test("nested maps and lists stay JSON") {
     val json =
       describedJson(
           mapOf(

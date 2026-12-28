@@ -1,26 +1,16 @@
 package ee.schimke.composeai.leaks
 
 import com.sun.management.HotSpotDiagnosticMXBean
+import de.infix.testBalloon.framework.core.testSuite
 import java.lang.management.ManagementFactory
 import java.lang.ref.WeakReference
 import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import org.junit.Test
 
-class LeakAnalysisTest {
-
-  /** Stands in for core's `WatchedReference`: the fields the analysis reads, by name. */
-  class Watched(referent: Any, @JvmField val description: String, @JvmField var retained: Boolean) :
-    WeakReference<Any>(referent)
-
-  class Screen
-
-  class Released
-
-  @Test
-  fun findsTheRetainedReferentsPathFromAStaticField() {
+val LeakAnalysisTest by testSuite {
+  test("finds the retained referents path from a static field") {
     val leaked = Screen()
     leakedScreens += leaked
     val watches =
@@ -55,9 +45,16 @@ class LeakAnalysisTest {
       watches.size
     }
   }
-
-  companion object {
-    @JvmField val leakedScreens = mutableListOf<Any>()
-    @JvmField val keep = mutableListOf<Any>()
-  }
 }
+
+/** Stands in for core's `WatchedReference`: the fields the analysis reads, by name. */
+private class Watched(referent: Any, val description: String, var retained: Boolean) :
+  WeakReference<Any>(referent)
+
+private class Screen
+
+private class Released
+
+private val leakedScreens = mutableListOf<Any>()
+
+private val keep = mutableListOf<Any>()

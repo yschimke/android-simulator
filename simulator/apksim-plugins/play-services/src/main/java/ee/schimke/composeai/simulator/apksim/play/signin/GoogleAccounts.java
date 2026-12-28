@@ -132,6 +132,12 @@ final class GoogleAccounts {
     store(app).edit().putString(PASSWORD + user, password).apply();
   }
 
+  static void forgetPasswords(Application app) {
+    SharedPreferences.Editor edit = store(app).edit();
+    for (Account a : passwords(app)) edit.remove(PASSWORD + a.email());
+    edit.apply();
+  }
+
   /** An ID token with the claims Google's has, for {@code audience}. Nobody can verify it: its signature is noise. */
   static String idToken(Account account, String audience, String nonce) {
     long now = System.currentTimeMillis() / 1000;

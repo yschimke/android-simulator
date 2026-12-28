@@ -233,7 +233,8 @@ public class SoLoaderHostTest {
     File user = new File(dir, "libsimulator_test_user.so");
     org.junit.Assume.assumeTrue(
         compile(
-            "int simulator_test_user(void) { return 0; }\n",
+            // Its own JNI_OnLoad, as libgesturehandler.so has: without one it would borrow linked's.
+            "int JNI_OnLoad(void* vm, void* reserved) { return 0x00010006; }\n",
             "-L" + dir,
             "-Wl,--no-as-needed",
             "-lsimulator_test_linked",
@@ -260,6 +261,54 @@ public class SoLoaderHostTest {
     // Asked for by name, it runs then, once.
     System.load(linked.getPath());
     assertEquals(1, OnLoadCount.linked);
+  }
+
+  @Test
+  public void aLibraryWithNoJniOnLoadLoadsTheDependencyWhoseItWouldRun() throws Exception {
+    // libhermes.so has none, so the JVM ran libfbjni.so's as its own, which loads "fbjni" from
+    // inside itself: the JVM, not knowing that library was loading, ran it again (Status).
+    org.junit.Assume.assumeTrue(System.getProperty("os.name").startsWith("Linux"));
+    File dir = java.nio.file.Files.createTempDirectory("soloader-borrowed").toFile();
+    File owner = testLibrary(dir, "borrowed");
+    File middle = plainLibrary(dir, "middle", owner);
+    File user = plainLibrary(dir, "user", middle);
+    assertTrue(SoLoaderHost.definesOnLoad(owner));
+    assertFalse(SoLoaderHost.definesOnLoad(user));
+
+    String path = System.getProperty("java.library.path");
+    System.setProperty("java.library.path", dir.getPath());
+    List<String> bound = List.of(owner.getCanonicalPath(), middle.getCanonicalPath());
+    synchronized (SoLoaderHost.LOADED) {
+      try {
+        assertEquals("nothing linked: the host route", null, SoLoaderHost.borrowedOnLoad(user));
+        SoLoaderHost.BOUND.addAll(bound);
+        assertEquals(owner, SoLoaderHost.borrowedOnLoad(user));
+        assertEquals("its own is run", null, SoLoaderHost.borrowedOnLoad(owner));
+        SoLoaderHost.loadDependencies(user, new java.util.HashSet<>());
+      } finally {
+        SoLoaderHost.BOUND.removeAll(bound);
+        System.setProperty("java.library.path", path);
+      }
+    }
+    assertEquals("loaded under its own name, before the user", 1, OnLoadCount.borrowed);
+    System.load(owner.getPath());
+    assertEquals(1, OnLoadCount.borrowed);
+  }
+
+  /** lib<name>.so in [dir], which needs [dependency] and has no JNI_OnLoad. */
+  private static File plainLibrary(File dir, String name, File dependency) throws Exception {
+    File library = new File(dir, "libsimulator_test_" + name + ".so");
+    String needed = dependency.getName();
+    org.junit.Assume.assumeTrue(
+        compile(
+            "int simulator_test_" + name + "(void) { return 0; }\n",
+            "-L" + dir,
+            "-Wl,--no-as-needed",
+            "-Wl,-rpath-link," + dir,
+            "-l" + needed.substring(3, needed.length() - 3),
+            "-o",
+            library.getPath()));
+    return library;
   }
 
   /** lib<name>.so in [dir], whose JNI_OnLoad counts its runs in OnLoadCount.<name>. */
@@ -293,6 +342,7 @@ public class SoLoaderHostTest {
   public static final class OnLoadCount {
     public static int linked;
     public static int unlinked;
+    public static int borrowed;
   }
 
   /** Compiles [source] into a shared library with the host's C compiler; false if there is none. */

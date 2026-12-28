@@ -49,6 +49,12 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
         display()
       }
       "qualifiers" -> qualifiers(request)
+      "uimode" -> {
+        val night = request.required("night")
+        require(night in NIGHT) { "uimode: `night` is ${NIGHT.keys.joinToString()}, not $night" }
+        act("appearance ${NIGHT.getValue(night)}")
+        display()
+      }
       "timezone" -> {
         act("timezone ${request.required("value")}")
         buildJsonObject { put("timezone", act("timezone")) }
@@ -685,6 +691,7 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
         "fold" to setOf("value", "angle"),
         "fontScale" to setOf("value"),
         "qualifiers" to setOf("value"),
+        "uimode" to setOf("night"),
         "timezone" to setOf("value"),
         "clipboard" to setOf("text"),
         "permissions" to setOf("policy", "grant", "deny", "answer", "reset"),
@@ -697,6 +704,9 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
         "jobs" to setOf("run"),
         "alarms" to emptySet(),
       )
+
+    /** `uimode`'s values; `auto` is day in the simulator too. */
+    private val NIGHT = mapOf("yes" to "dark", "no" to "light", "auto" to "light")
 
     /** The names of the simulator's cutouts, and of apksim's. */
     val CUTOUTS: Map<String, String> =

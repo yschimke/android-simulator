@@ -13,6 +13,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.net.HttpURLConnection;
 import java.net.URI;
@@ -20,8 +21,11 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Base64;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -207,6 +211,54 @@ final class SimulatorBitmapLoader {
       return normalized;
     } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
       return 0;
+    }
+  }
+
+  /**
+   * Declares the bitmaps that a document draws into ({@code DrawToBitmap}) as {@code
+   * ENCODING_EMPTY} ({@code 3}), before {@code setDocument}. The Watch Face Format compiler writes
+   * such a bitmap as a blank PNG ({@code ENCODING_INLINE}, {@code 0}), which Android decodes
+   * read-only, so the player stopped at the first analog hand or tinted part.
+   */
+  static int emptyDrawTargets(Object remoteDoc) {
+    if (remoteDoc == null) return 0;
+    try {
+      Object coreDoc = remoteDoc.getClass().getMethod("getDocument").invoke(remoteDoc);
+      if (coreDoc == null) return 0;
+      Set<Integer> targets = new HashSet<>();
+      drawTargets((List<?>) coreDoc.getClass().getMethod("getOperations").invoke(coreDoc), targets);
+      if (targets.isEmpty()) return 0;
+      Object[] bitmaps =
+          (Object[]) coreDoc.getClass().getMethod("getBitmapDataSet").invoke(coreDoc);
+      int emptied = 0;
+      for (Object bmp : bitmaps) {
+        Class<?> bt = bmp.getClass();
+        if (((Number) bt.getMethod("getEncoding").invoke(bmp)).shortValue() != 0) continue;
+        if (!targets.contains(bt.getField("mImageId").getInt(bmp))) continue;
+        Field encoding = bt.getDeclaredField("mEncoding");
+        encoding.setAccessible(true);
+        encoding.setShort(bmp, (short) 3);
+        emptied++;
+      }
+      return emptied;
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+      return 0;
+    }
+  }
+
+  private static void drawTargets(List<?> operations, Set<Integer> targets)
+      throws ReflectiveOperationException {
+    for (Object op : operations) {
+      if (op.getClass().getSimpleName().equals("DrawToBitmap")) {
+        targets.add((Integer) op.getClass().getMethod("getBitmapId").invoke(op));
+      }
+      try {
+        // What a Container (a layout, a loop, a condition) holds.
+        Object children = op.getClass().getMethod("getList").invoke(op);
+        if (children instanceof List<?> list) drawTargets(list, targets);
+      } catch (NoSuchMethodException leaf) {
+        // An operation of its own.
+      }
     }
   }
 

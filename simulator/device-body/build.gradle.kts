@@ -6,6 +6,10 @@ plugins {
   id("composeai.base-conventions")
   id("composeai.jvm-conventions")
   alias(libs.plugins.kotlin.jvm)
+  alias(libs.plugins.testballoon)
 }
 
-dependencies { testImplementation(kotlin("test")) }
+dependencies {
+  testImplementation(kotlin("test"))
+  testImplementation(libs.testballoon.framework.core)
+}

@@ -1,21 +1,19 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.simulator.launch.DataLayerHub
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetAddress
 import java.net.Socket
 import java.util.concurrent.TimeUnit
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-class PairedLaunchTest {
-
-  @Test
-  fun `each simulator line carries its device`() {
+val PairedLaunchTest by testSuite {
+  test("each simulator line carries its device") {
     assertEquals(
       """{"device":"watch","event":"ready"}""",
       PairedLaunch.tag("""{"event":"ready"}""", "watch"),
@@ -24,14 +22,12 @@ class PairedLaunchTest {
     assertEquals("[phone] not json", PairedLaunch.tag("not json", "phone"))
   }
 
-  @Test
-  fun `each log line carries its device`() {
+  test("each log line carries its device") {
     assertEquals("[watch] D/Tile: hello", PairedLaunch.prefix("D/Tile: hello", "watch"))
     assertEquals("[phone] ", PairedLaunch.prefix("", "phone"))
   }
 
-  @Test
-  fun `a command names its device, or none`() {
+  test("a command names its device, or none") {
     assertEquals("watch", PairedLaunch.deviceOf("""{"cmd":"info","device":"watch"}"""))
     assertEquals(
       """{"event":"launch","apps":["phone/a.b","phone/c.d","watch"]}""",
@@ -41,8 +37,7 @@ class PairedLaunchTest {
     assertNull(PairedLaunch.deviceOf("garbage"))
   }
 
-  @Test
-  fun `the paired simulators get the hub, their node and a watch display`() {
+  test("the paired simulators get the hub, their node and a watch display") {
     val options =
       AndroidSimulatorCommand.Options(
         sdk = 35,
@@ -69,8 +64,7 @@ class PairedLaunchTest {
     assert("-Dcomposeai.simulator.qualifiers=w227dp-h227dp-round-watch-xhdpi" in command)
   }
 
-  @Test
-  fun `an agent data layer node has no hub`() {
+  test("an agent data layer node has no hub") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = java.io.File("java"),
@@ -96,8 +90,7 @@ class PairedLaunchTest {
     assert(command.none { it.startsWith("-Dcomposeai.simulator.datalayer.hub=") })
   }
 
-  @Test
-  fun `the hub relays a frame to the other node and says bye when one leaves`() {
+  test("the hub relays a frame to the other node and says bye when one leaves") {
     DataLayerHub().start().use { hub ->
       val phone = Socket(InetAddress.getLoopbackAddress(), hub.port)
       val watch = Socket(InetAddress.getLoopbackAddress(), hub.port)
@@ -120,8 +113,7 @@ class PairedLaunchTest {
     }
   }
 
-  @Test
-  fun `each app's simulator says it started, with its own pid, and that it exited`() {
+  test("each app's simulator says it started, with its own pid, and that it exited") {
     // A stand-in simulator: ready, then an answer to each command; `exit` ends it with code 7.
     val fake =
       """
@@ -196,8 +188,7 @@ class PairedLaunchTest {
     }
   }
 
-  @Test
-  fun `standalone wear app uses watch as its primary device`() {
+  test("standalone wear app uses watch as its primary device") {
     assertEquals(
       AndroidSimulatorCommand.WATCH,
       AndroidSimulatorCommand.primaryDevice(ApkFormFactor.WEAR),
@@ -211,7 +202,7 @@ class PairedLaunchTest {
       PairedLaunch.launchEvent(listOf(AndroidSimulatorCommand.primaryDevice(ApkFormFactor.WEAR))),
     )
   }
-
-  private fun kotlinx.serialization.json.JsonObject.string(key: String) =
-    (get(key) as? kotlinx.serialization.json.JsonPrimitive)?.content
 }
+
+private fun kotlinx.serialization.json.JsonObject.string(key: String) =
+  (get(key) as? kotlinx.serialization.json.JsonPrimitive)?.content

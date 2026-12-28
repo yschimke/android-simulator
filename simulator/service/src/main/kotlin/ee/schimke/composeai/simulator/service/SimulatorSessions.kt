@@ -123,6 +123,8 @@ class SimulatorSessions(
   private val sharedModel: SimulatorSharedModel? = null,
   /** App data people keep between their sessions ([Session.keepAs]); null keeps none. */
   private val kept: SimulatorKeptData? = null,
+  /** What runs a session that names no backend, of an app that names none; null the simulator. */
+  private val defaultBackend: String? = null,
 ) : AutoCloseable {
 
   /** What this host lends the simulator. */
@@ -620,6 +622,46 @@ class SimulatorSessions(
     }
   }
 
+  /**
+   * Whether a session that names no backend may run on another than the simulator: the page then
+   * offers no choice of its own ([simulatorViewerBody]). [build] is the default of the project
+   * whose build the page is for ([SimulatorProjectConfig.backend]).
+   */
+  fun choosesBackend(build: String? = null): Boolean =
+    listOfNotNull(defaultBackend, build)
+      .plus(registry.list().mapNotNull { it.config.backend })
+      .any { it != SimulatorBackends.SIMULATOR }
+
+  /**
+   * What runs a session that asked for [asked]: that, or where it named nothing the default,
+   * [configured] or else the server's. A default is no promise: null, the simulator, for a session
+   * it could not run, or not as the app was set up ([needsSimulator], a reason). One asked for by
+   * name is never replaced; [refusedBackend] says why it cannot be.
+   */
+  private fun backendOf(
+    asked: String?,
+    configured: String?,
+    appId: String,
+    mode: SimulatorMode,
+    kind: Kind,
+    setups: Map<SimulatorDevice, SimulatorDeviceSetup>,
+    afresh: Boolean,
+    needsSimulator: () -> String?,
+  ): String? {
+    if (asked != null) return asked.takeIf { it != SimulatorBackends.SIMULATOR }
+    val default =
+      (configured ?: defaultBackend)?.takeIf { it != SimulatorBackends.SIMULATOR } ?: return null
+    val why =
+      when (val refused = refusedBackend(default, mode, kind, setups, afresh)) {
+        null -> needsSimulator()
+        is Started.Invalid -> refused.reason
+        is Started.Unavailable -> refused.reason
+        else -> "$refused"
+      } ?: return default
+    onLog("serve: simulator: $appId ${mode.id} runs on the simulator, not $default: $why")
+    return null
+  }
+
   fun start(
     appId: String,
     mode: SimulatorMode,
@@ -641,7 +683,10 @@ class SimulatorSessions(
      * approved this one ([SimulatorAdbApprovals]).
      */
     adb: Boolean = false,
-    /** What runs it, one of [SimulatorRuntime.backends]; null for the simulator. */
+    /**
+     * What runs it: one of [SimulatorRuntime.backends], or [SimulatorBackends.SIMULATOR]. Null is
+     * the app's default ([SimulatorAppConfig.backend]) or the server's, where that can run it.
+     */
     backend: String? = null,
     /**
      * Start from the app data this account ([SimSignedIn.id]) kept of the app, and keep what this
@@ -677,7 +722,8 @@ class SimulatorSessions(
         kept == null -> return refused("this server keeps no app data")
         kind != Kind.PAGE || guest || adb ->
           return refused("app data is kept for a member's own session on the page")
-        backend != null -> return refused("app data is kept on the simulator, not on $backend")
+        backend != null && backend != SimulatorBackends.SIMULATOR ->
+          return refused("app data is kept on the simulator, not on $backend")
       }
     }
     invalidDevices(mode, setups, deferred)?.let {
@@ -727,13 +773,21 @@ class SimulatorSessions(
         return Started.Unavailable("simulator_adb_unavailable", it)
       }
     }
-    refusedBackend(backend, mode, kind, setups, !adb && deferred.isEmpty() && resume.isEmpty())
-      ?.let {
-        return it
+    val afresh = !adb && deferred.isEmpty() && resume.isEmpty()
+    val engine =
+      backendOf(backend, app.config.backend, appId, mode, kind, setups, afresh) {
+        when {
+          keepAs != null -> "its data is kept"
+          app.config.httpProxy != null || app.config.proxyCaPem != null -> "it has its own proxy"
+          else -> needsSimulator(fixture, responders, apks.values)
+        }
       }
+    refusedBackend(engine, mode, kind, setups, afresh)?.let {
+      return it
+    }
     val needMb =
       maxOf(
-        estimateMb(appId, mode, adb, backend),
+        estimateMb(appId, mode, adb, engine),
         (app.config.memoryMb ?: 0).toLong() * apks.size.coerceAtLeast(1),
       )
     if (needMb > capacity.memoryBudgetMb) {
@@ -804,7 +858,7 @@ class SimulatorSessions(
                 restoreData = resume.mapNotNull { (d, h) -> h.data?.let { d to it } }.toMap(),
                 launchState = fixture.launchState,
                 adb = adb,
-                backend = backend,
+                backend = engine,
               ),
             fixture = fixture.steps,
             responders = responders,
@@ -890,10 +944,14 @@ class SimulatorSessions(
         return Started.Unavailable(availability.code, availability.reason)
       SimulatorRuntime.Availability.Ready -> Unit
     }
-    refusedBackend(backend, mode, Kind.PAGE, setups, deferred.isEmpty())?.let {
+    val engine =
+      backendOf(backend, project.backend, appId, mode, Kind.PAGE, setups, deferred.isEmpty()) {
+        needsSimulator(fixture, responders, apks.values)
+      }
+    refusedBackend(engine, mode, Kind.PAGE, setups, deferred.isEmpty())?.let {
       return it
     }
-    val needMb = estimateMb(appId, mode, backend = backend)
+    val needMb = estimateMb(appId, mode, backend = engine)
     if (needMb > capacity.memoryBudgetMb) {
       return Started.Unavailable(
         "simulator_too_large",
@@ -952,7 +1010,7 @@ class SimulatorSessions(
                 setups = setups,
                 deferred = deferred,
                 launchState = fixture.launchState,
-                backend = backend,
+                backend = engine,
               ),
             fixture = fixture.steps,
             responders = responders,
@@ -970,6 +1028,23 @@ class SimulatorSessions(
     pump()
     return Started.Ok(session)
   }
+
+  /**
+   * Why an app set up like this is the simulator's where no backend was asked for: what another
+   * would leave out without a word.
+   */
+  private fun needsSimulator(
+    fixture: SimulatorFixture.Parsed.Ok,
+    responders: SimulatorResponders.Engine?,
+    apks: Collection<File>,
+  ): String? =
+    when {
+      fixture.launchState != null || fixture.steps.isNotEmpty() || responders != null ->
+        "it starts with a fixture"
+      apks.any(SimulatorAppRegistry::hasNoCode) -> "it is a watch face without code"
+      apks.all(SimulatorAppRegistry::hasNoScreen) -> "it has no activity to start"
+      else -> null
+    }
 
   /** Sessions one owner may hold: a guest one. */
   private fun perOwner(guest: Boolean): Int = if (guest) 1 else capacity.maxPerOwner

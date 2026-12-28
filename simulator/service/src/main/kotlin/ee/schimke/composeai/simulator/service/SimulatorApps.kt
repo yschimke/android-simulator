@@ -163,6 +163,12 @@ data class SimulatorAppConfig(
    * Each session is approved by one of them in the browser ([SimulatorAdbApprovals]).
    */
   val adbUsers: List<String> = emptyList(),
+  /**
+   * What runs a session of this app that names no backend: one of [SimulatorBackends.DEFAULTS],
+   * null for the server's own default (`SIM_DEFAULT_BACKEND`). A session that backend cannot run is
+   * the simulator's ([SimulatorSessions.start]).
+   */
+  val backend: String? = null,
 ) {
   /** Whether the GitHub account [login] may use adb with this app. */
   fun allowsAdb(login: String): Boolean =
@@ -179,6 +185,9 @@ data class SimulatorAppConfig(
       return "repository must be a GitHub owner/repo"
     }
     if (access !in ACCESS_LEVELS) return "access must be one of $ACCESS_LEVELS"
+    if (backend != null && backend !in SimulatorBackends.DEFAULTS) {
+      return "backend must be one of ${SimulatorBackends.DEFAULTS}"
+    }
     if (network !in NETWORK_MODES) return "network must be one of $NETWORK_MODES"
     if (allowHosts.size > MAX_ALLOW_HOSTS)
       return "allowHosts lists more than $MAX_ALLOW_HOSTS hosts"
@@ -950,6 +959,33 @@ class SimulatorAppRegistry(
       }
     }
       .getOrNull()
+
+    /**
+     * Whether [apk] has no activity a launcher starts, no Car App Library service and no tile: a
+     * media app for a car's own player, say, or complications, which another app shows.
+     */
+    fun hasNoScreen(apk: File): Boolean = runCatching {
+      ZipFile(apk).use { zip ->
+        val manifest = zip.getInputStream(zip.getEntry("AndroidManifest.xml")).readBytes()
+        SCREENS.none { ApkManifest.binaryXmlContainsString(manifest, it) }
+      }
+    }
+      .getOrDefault(false)
+
+    private val SCREENS =
+      listOf(
+        "android.intent.category.LAUNCHER",
+        "android.intent.category.LEANBACK_LAUNCHER",
+        "android.intent.category.HOME",
+        "androidx.car.app.CarAppService",
+        "androidx.wear.tiles.action.BIND_TILE_PROVIDER",
+      )
+
+    /** Whether [apk] is only resources, as a Watch Face Format face is. */
+    fun hasNoCode(apk: File): Boolean = runCatching {
+      ZipFile(apk).use { it.getEntry("classes.dex") == null }
+    }
+      .getOrDefault(false)
 
     /**
      * Whether the APK is a Watch Face Format face: its manifest names the format's version

@@ -1,11 +1,10 @@
 package ee.schimke.composeai.simulator.service
 
-import kotlin.test.Test
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertEquals
 
-class SimulatorDiagnosticsTest {
-  @Test
-  fun aFailuresDiagnosticsKeepWhatWasThrownPastALongTrace() {
+val SimulatorDiagnosticsTest by testSuite {
+  test("a failures diagnostics keep what was thrown past a long trace") {
     val lines =
       listOf("simulator ended: exit 1", "last measured memory: 455 MB") +
         "java.lang.IllegalStateException: boom" +
@@ -32,8 +31,7 @@ class SimulatorDiagnosticsTest {
     assertEquals(lines.take(5), condenseDiagnostics(lines.take(5), 8))
   }
 
-  @Test
-  fun logLinesBeforeAShortCrashDoNotPushItOut() {
+  test("log lines before a short crash do not push it out") {
     val lines =
       listOf("simulator ended: exit 1", "last measured memory: 455 MB") +
         (1..50).map { "log $it" } +

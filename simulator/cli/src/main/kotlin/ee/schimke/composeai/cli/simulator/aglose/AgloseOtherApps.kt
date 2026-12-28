@@ -172,7 +172,7 @@ internal class AgloseOtherApps(
     /** They end the device and start it again, for all of its apps. */
     private val WHOLE_DEVICE = setOf("restart", "clearData", "reload", "update")
 
-    /** They start the device on one app's data, which every app would be given. */
-    private val ONE_APP = setOf("snapshot", "restore")
+    /** They would give every app one app's data, or end them all to stop one. */
+    private val ONE_APP = setOf("forceStop", "snapshot", "restore")
   }
 }

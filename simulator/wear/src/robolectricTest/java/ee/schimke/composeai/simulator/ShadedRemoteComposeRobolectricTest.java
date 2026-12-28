@@ -63,7 +63,7 @@ public final class ShadedRemoteComposeRobolectricTest {
     Set<?> keys = (Set<?>) known.getClass().getMethod("keySet").invoke(known);
     assertFalse(keys.isEmpty());
 
-    DwfWatchFaceClient.configureRemoteCoreLimits(RemoteComposeClasses.load(loader, "core.Limits"));
+    RemoteCoreLimits.raise(RemoteComposeClasses.load(loader, "core.Limits"));
     assertNotNull(RemoteComposeClasses.load(loader, "core.RemoteClock"));
     assertNotNull(RemoteComposeClasses.load(loader, "core.SystemClock"));
     assertNotNull(RemoteComposeClasses.load(loader, "core.RemoteComposeBuffer"));

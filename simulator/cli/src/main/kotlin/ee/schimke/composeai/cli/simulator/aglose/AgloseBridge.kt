@@ -1,9 +1,13 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import ee.schimke.composeai.cli.simulator.ApkDwfExtractor
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.ApksimBridge
+import ee.schimke.composeai.cli.simulator.JailProxy
+import ee.schimke.composeai.cli.simulator.SimulatorHostEnvironment
 import ee.schimke.composeai.cli.simulator.SimulatorRuntimeSupport
 import ee.schimke.composeai.cli.simulator.flagValuesAll
+import ee.schimke.composeai.io.composeAiCacheDir
 import ee.schimke.composeai.simulator.Findings
 import ee.schimke.composeai.simulator.scenario.ScenarioPhoneSteps
 import java.awt.Rectangle
@@ -12,6 +16,7 @@ import java.io.File
 import java.io.IOException
 import java.io.PrintStream
 import java.nio.file.Files
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.locks.ReentrantLock
@@ -73,10 +78,12 @@ internal class AgloseBridge(
   /** `--detect-leaks`: closed activities that the app keeps are looked for all along. */
   private val detectLeaks: Boolean = false,
   /**
-   * There is no home screen to open the app from: it is started again, its data kept, when it
-   * finishes by itself, and comes back to the front when Back leaves it.
+   * The app is started again, its data kept, when it ends by itself. Without a home screen to open
+   * it from ([launcher]) it also comes back to the front when Back leaves it.
    */
   private val relaunch: Boolean = false,
+  /** `--launcher`: the device's own screens are behind the app. */
+  private val launcher: Boolean = false,
   /** An app that ran for less than this ended as it started, and would again. */
   private val relaunchAfterMs: Long = 2_000,
   /** `--privacy-canaries`, and the APK that `privacy` names SDKs from. */
@@ -93,6 +100,15 @@ internal class AgloseBridge(
    * and one in the watch's launcher cannot: they get it once they show.
    */
   private val holds: Boolean = true,
+  /** `--audio`, and whether apksim itself plays on this computer's speakers. */
+  soundMode: String = AgloseAudio.MUTE,
+  soundIsNative: Boolean = false,
+  /** `--audio-record`. */
+  soundFile: File? = null,
+  /** Whether the app has a microphone that takes sound: [AgloseMicrophone.takes]. */
+  hasMicrophone: Boolean = false,
+  /** Whether the app has our `host` plugin, whose lines [AgloseHost.heard] reads. */
+  private val hostEvents: Boolean = false,
 ) {
   /** What was launched: the app, or the device when several are installed on it. */
   private lateinit var launched: AgloseApp
@@ -216,6 +232,8 @@ internal class AgloseBridge(
     turn.withLock {
       ended = true
       close()
+      audio.close()
+      microphone.close()
     }
     return 0
   }
@@ -266,6 +284,8 @@ internal class AgloseBridge(
     google.started()
     privacy.started(fresh)
     size?.let(app::command)
+    audio.started()
+    microphone.started()
     read(others.first).http.started(record)
     configured.apply(state)
     if (!waits) return
@@ -362,8 +382,8 @@ internal class AgloseBridge(
   }
 
   internal fun reply(request: JsonObject): JsonObject =
-    // The log is this bridge's own: a window reads it whatever the app is doing.
-    if (request.string("cmd") == "logcat") answer(request) else turn.withLock { answer(request) }
+    // The log and the sound are this bridge's own: a viewer reads them whatever the app is doing.
+    if (request.string("cmd") in OWN) answer(request) else turn.withLock { answer(request) }
 
   private fun answer(request: JsonObject): JsonObject {
     val result = runCatching {
@@ -426,7 +446,7 @@ internal class AgloseBridge(
           (request["meta"] as? JsonArray)?.joinToString("") { " " + it.jsonPrimitive.content }
         act("key ${ApksimBridge.keySpec(key)}" + if (meta.isNullOrEmpty()) "" else " 1$meta")
       }
-      "back" -> act("back").also { if (relaunch && !car) reopened(launched) }
+      "back" -> act("back").also { if (relaunch && !car && !launcher) reopened(launched) }
       "text" -> text(request)
       "rotate" -> rotate(request.string("value") ?: "right")
       "resize" -> resize(request)
@@ -443,13 +463,26 @@ internal class AgloseBridge(
       "broadcast" -> am(listOf("broadcast"), request)
       "logcat" -> log.handle(request)
       "quit" -> buildJsonObject { put("quit", "ok") }
+      "pick" ->
+        if (hostEvents && request.int("answer") != null) host.pick(request)
+        else shell.handle(cmd, request)
+      "clipboard" -> {
+        val text = request.string("text").takeIf { hostEvents }
+        text?.let(host::copy)
+        // What it holds now, as the answer to a new text is too.
+        device.handle(cmd, if (text == null) request else JsonObject(request - "text"))
+      }
       in AgloseShell.FIELDS -> shell.handle(cmd, request).also { if (cmd == "settings") keep(it) }
       in AgloseClock.FIELDS -> clock.handle(request)
       in AgloseWatch.FIELDS -> watch.handle(cmd, request)
+      in AglosePhone.FIELDS -> home.handle(cmd, request)
       in AgloseFace.FIELDS -> face.handle(request)
       in AgloseHealth.FIELDS -> health.handle(request)
       in AgloseUi.FIELDS -> read(others.current(request)).ui.handle(cmd, request)
       in AgloseMedia.FIELDS -> media.handle(cmd, request)
+      in AgloseAudio.FIELDS -> audio.handle(request)
+      in AgloseMicrophone.FIELDS -> microphone.handle(request)
+      in AgloseLifecycle.FIELDS -> lifecycle.handle(cmd, request)
       in AgloseSurfaces.FIELDS -> surfaces.handle(cmd, request)
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
       in AgloseHttp.FIELDS -> read(others.current(request)).http.handle(request)
@@ -464,6 +497,7 @@ internal class AgloseBridge(
       in AgloseFocus.FIELDS -> read(others.current(request)).focus.handle(request)
       in AgloseLeaks.FIELDS -> read(others.current(request)).leaks.handle(request)
       STRICT_MODE -> strictMode(request)
+      "snapshotData" -> snapshots.saveTo(request)
       in AgloseSnapshots.FIELDS -> snapshots.handle(request)
       in AgloseBackup.FIELDS -> backup.handle(cmd, request)
       "reload" -> replacing().reload(request) { keep, why -> restart(keep, reason = why) }
@@ -507,14 +541,23 @@ internal class AgloseBridge(
   }
 
   private val clock = AgloseClock(time, timeZone) { app }
-  private val watch = AgloseWatch { app }
+  private val home = AglosePhone { app }
+  private val watch = AgloseWatch(home.takeIf { launcher && !kept }) { app }
   private val face = AgloseFace({ app })
   private val google = AgloseGoogle(playServices) { app }
   private val device = AgloseDevice(watch) { app }
   private val shell = AgloseShell(watch) { app }
   private val health = AgloseHealth { app }
   private val media = AgloseMedia(event = ::emit) { app }
+  private val audio =
+    AgloseAudio(soundMode, soundIsNative) { launched }.apply { soundFile?.let(::record) }
+  private val microphone = AgloseMicrophone(hasMicrophone, ::emit) { launched }
   private val files = AgloseFiles { app }
+  private val host = AgloseHost(files, ::emit) { app }
+
+  /** Whether [line], which apksim printed, was an event for the desktop shell. */
+  fun heard(line: String): Boolean = hostEvents && host.heard(line)
+
   private val privacy =
     AglosePrivacy(canaries, ownPlace, ::emit, { read(others.first).http }, files, { apk }) {
       launched
@@ -524,6 +567,8 @@ internal class AgloseBridge(
   private val backup =
     AgloseBackup(restart = { restart(keepData = false, reason = "restore", from = it) }) { app }
   private val surfaces = AgloseSurfaces { app }
+  private val lifecycle =
+    AgloseLifecycle(stopProcess = { restart(keepData = true, activity = false) }) { app }
   private val screen = AgloseScreen()
   private val touch = AgloseTouch()
   private val configured = AgloseState(::handle)
@@ -759,10 +804,15 @@ internal class AgloseBridge(
     // A command is one line, so a line break in the text is the key.
     text.split('\n').forEachIndexed { index, line ->
       if (index > 0) act("key ENTER")
-      if (line.isNotEmpty()) act("type $line")
+      if (line.isNotEmpty()) act(typed(line))
     }
     return buildJsonObject { put("typed", text.length) }
   }
+
+  /** apksim splits a command at its spaces, so text with some to keep goes as Base64. */
+  private fun typed(line: String): String =
+    if (line == line.split(SPACES).joinToString(" ").trim()) "type $line"
+    else "type64 ${Base64.getEncoder().encodeToString(line.toByteArray())}"
 
   /** The last `resize`, which a restarted app starts without: the window's size, with one. */
   private var size: String? = null
@@ -866,6 +916,8 @@ internal class AgloseBridge(
   companion object {
     private val CLICKABLE = JsonPrimitive("clickable")
     private const val DP_DPI = 160
+    private val OWN = setOf("logcat", "audio", "microphone")
+    private val SPACES = Regex("\\s+")
     private const val MAX_NODES = 10_000
 
     /** More than this many matches are a list, not something to tap. */
@@ -875,7 +927,7 @@ internal class AgloseBridge(
     private const val STILL_TIMEOUT_MS = 3_000
     private const val WAIT_MAX_MS = 600_000
     private const val STILL_QUIET_MS = 400
-    private const val REOPEN_AFTER_MS = 500L
+    const val REOPEN_AFTER_MS = 500L
 
     /** Android's named density qualifiers, in dpi. */
     private val DENSITIES =
@@ -926,10 +978,14 @@ internal class AgloseBridge(
         AgloseClock.FIELDS +
         AgloseDevice.FIELDS +
         AgloseWatch.FIELDS +
+        AglosePhone.FIELDS +
         AgloseFace.FIELDS +
         AgloseHealth.FIELDS +
         AgloseUi.FIELDS +
+        AgloseLifecycle.FIELDS +
         AgloseMedia.FIELDS +
+        AgloseAudio.FIELDS +
+        AgloseMicrophone.FIELDS +
         AgloseSurfaces.FIELDS +
         AgloseGoogle.FIELDS +
         AgloseHttp.FIELDS +
@@ -953,20 +1009,24 @@ internal class AgloseBridge(
 
     /** Why [command] with these [fields] is not answered, or null when it is. */
     fun refusal(command: String, fields: Set<String>): String? {
-      val allowed =
-        FIELDS[command]
-          ?: return "unknown command: $command (the aglose backend supports " +
-            "${FIELDS.keys.joinToString()})"
+      val lacks = missing(command, fields) ?: return null
+      return "$command: the app runs on apksim, which has no $lacks. Launch with " +
+        "--backend robolectric for all of android-simulator's commands; `ready` lists apksim's"
+    }
+
+    /** What apksim lacks of [command] with these [fields], as a person would name it. */
+    fun missing(command: String, fields: Set<String>): String? {
+      val allowed = FIELDS[command] ?: return "`$command` command"
       val unsupported = fields - setOf("cmd", "id", "device") - allowed
       if (unsupported.isEmpty()) return null
-      return "$command: the aglose backend does not take ${unsupported.sorted().joinToString()}"
+      return unsupported.sorted().joinToString { "`$it`" } + " in `$command`"
     }
 
     /** `watch` or `tv`: what a `--device` that is only a size is. */
     const val KIND = "--device-kind"
     private val SURFACES = setOf("auto", "xr", "glasses")
     private val NO_CAMERA = setOf("wear", "watch", "tv")
-    private const val NO_ACTIVITY = "--no-activity"
+    const val NO_ACTIVITY = "--no-activity"
     private const val ANIMATOR_SCALE = "animator_duration_scale"
     const val CLOCK = "--clock"
     const val TIME_ZONE = "--timezone"
@@ -985,12 +1045,18 @@ internal class AgloseBridge(
     const val NO_INSPECT = "--no-inspect-network"
     const val REPLAY = "--network-replay"
     const val GLASSES = "--glasses"
+
+    /** Tiles and widgets by the simulator's own renderers: our `wear-renderers` plugin. */
+    const val WEAR_RENDERERS = "--wear-renderers"
+
+    /** `--dwf-runtime builtin`: a Watch Face Format face by our `wff-runtime` plugin. */
+    const val FACE_PLAYER = "--face-player"
     const val CAR = "--car"
     const val RELAUNCH = "--relaunch"
     const val SCREEN_READER = "--screen-reader"
     private const val PLUGIN = "--plugin"
     const val PLUGIN_OPTION = "--plugin-opt"
-    private const val PLUGINS = "lib-apksim-plugins"
+    const val PLUGINS = "lib-apksim-plugins"
 
     /** Another app on the same device. */
     const val BESIDE = "--beside"
@@ -1025,13 +1091,13 @@ internal class AgloseBridge(
         val launcher = runCatching { AgloseInstall().launcher() }
         return println(launcher.getOrElse { fail(it.message ?: "$it") })
       }
-      val apk = File(args.first()).absoluteFile
+      val apk = AgloseReload.file(args.first())
       if (!apk.isFile) fail("no such APK: $apk")
       val apps = AgloseClientApps()
       val rest = withStateClock(args.drop(1))
       fun value(flag: String) =
         rest.indexOf(flag).takeIf { it >= 0 }?.let { rest.getOrNull(it + 1) }
-      val beside = rest.flagValuesAll(BESIDE).map { File(it).absoluteFile }
+      val beside = rest.flagValuesAll(BESIDE).map(AgloseReload::file)
       beside.firstOrNull { !it.isFile }?.let { fail("no such APK: $it") }
       val packages = if (beside.isEmpty()) emptyList() else (listOf(apk) + beside).map(::packageOf)
       val launcher =
@@ -1059,7 +1125,17 @@ internal class AgloseBridge(
             AgloseState.clock(AgloseState.read(files, value(AgloseState.DEVICE) ?: "phone")).second
           }
             .getOrElse { fail(it.message ?: "$it") }
+      // As the simulator: only an app that a person looks at is heard.
+      val sound =
+        value(AgloseAudio.FLAG) ?: if ("--window" in rest) AgloseAudio.HOST else AgloseAudio.MUTE
+      if (sound !in AgloseAudio.MODES && sound != AgloseAudio.SHELL) {
+        fail("${AgloseAudio.FLAG} is ${AgloseAudio.MODES.joinToString()}, not $sound")
+      }
+      val soundIsNative = System.getProperty("os.name").startsWith("Mac")
       val watchOrTv = KIND in rest || value("--device") in NO_CAMERA
+      // Silence until `microphone` gives it a sound. A television has none.
+      val microphone =
+        value(KIND) != "tv" && value("--device") != "tv" && AgloseMicrophone.takes(launcher)
       // Data slots of its own, so `--fresh` never clears what the person's own apksim runs keep.
       val options =
         listOf("--headless", "--no-autofill", "--data-slots", slots) +
@@ -1067,17 +1143,33 @@ internal class AgloseBridge(
           listOf("--status-bar", "off", "--nav-bar", "off") +
           // The simulator's default too: a request is granted, not left waiting.
           listOf("--permissions", value("--permissions") ?: "grant") +
+          // Else `android.opengl` draws nothing in an app without native code. Without the host's
+          // library it draws nothing either way.
+          listOf("--gles", "on") +
+          AgloseGles.options() +
           passed(rest) +
           rest.flagValuesAll(BUILD).flatMap { listOf(BUILD, it) } +
           // A face is what is in front, and a face's or a car's app may have no activity to start.
-          listOf(NO_ACTIVITY).filter { "--watchface" in rest || CAR in rest } +
+          listOf(NO_ACTIVITY).filter { it in rest || "--watchface" in rest || CAR in rest } +
           listOf("--launcher", GLASSES).filter { it in rest } +
           listOf(AgloseGoogle.WEARABLE).filter { playServices && takes(launcher, it) } +
           (if (playServices) listOf(PLUGIN, plugin(AgloseGoogle.PLUGIN).path) else emptyList()) +
+          (if (AgloseData.available(launcher)) listOf(PLUGIN, plugin("app-data").path)
+          else emptyList()) +
           // `theme`, `leaks` and `strictMode`. A plugin makes a start cold, as the Play services
           // do.
           (if (playServices || marked || STRICT in rest || AgloseLeaks.DETECT in rest)
             listOf(PLUGIN, plugin("inspect").path)
+          else emptyList()) +
+          (value(AgloseHost.FLAG)?.let {
+            listOf(PLUGIN, plugin(AgloseHost.PLUGIN).path, PLUGIN_OPTION, "host.dir=$it")
+          } ?: emptyList()) +
+          (if (WEAR_RENDERERS in rest) listOf(PLUGIN, plugin("wear-renderers").path)
+          else emptyList()) +
+          (if (FACE_PLAYER in rest) facePlayer(File(value("--watchface") ?: apk.path))
+          else emptyList()) +
+          (if (ApkFormFactor.inspect(apk).isWatchFacePushClient && AgloseFacePush.takes(launcher))
+            facePush(player = FACE_PLAYER in rest)
           else emptyList()) +
           (if (STRICT in rest) listOf(PLUGIN_OPTION, "inspect.strict=true") else emptyList()) +
           (if (marked) AglosePrivacy.options(place = "--location" in rest) else emptyList()) +
@@ -1085,6 +1177,9 @@ internal class AgloseBridge(
           // A build from before the option runs them all in one, whatever is asked.
           (if (takes(launcher, PROCESSES)) listOf(PROCESSES, value(PROCESSES) ?: "declared")
           else emptyList()) +
+          JailProxy.properties(JailProxy.start()).flatMap { listOf("--jvm", it) } +
+          AgloseAudio.options(sound, soundIsNative) +
+          (if (microphone) listOf(AgloseMicrophone.FLAG, AgloseMicrophone.LIVE) else emptyList()) +
           (if (NO_INSPECT in rest) emptyList() else AgloseHttp.OPTIONS) +
           (value(REPLAY)?.let { listOf("--network", "replay", File(it).absolutePath) }
             ?: emptyList()) +
@@ -1109,11 +1204,13 @@ internal class AgloseBridge(
       }
         .getOrElse { fail(it.message ?: "$it") }
       val reload = AgloseReload(apk, project?.let { it::assemble }, work)
-      val bridge =
+      lateinit var bridge: AgloseBridge
+      val output = { line: String -> if (!bridge.heard(line)) System.err.println(line) }
+      bridge =
         AgloseBridge(
           launch = { fresh, more, log ->
             val flags = if (fresh) options + more + "--fresh" else options + more
-            apps.start(launcher, reload.apk, flags, System.err::println, log, beside)
+            apps.start(launcher, reload.apk, flags, output, log, beside)
           },
           onStarted = { app ->
             // Here rather than by apksim's own option, which only logs that it failed.
@@ -1135,12 +1232,18 @@ internal class AgloseBridge(
           rulesOff = rules(AgloseFindings.IGNORE),
           detectLeaks = AgloseLeaks.DETECT in rest,
           relaunch = RELAUNCH in rest,
+          launcher = "--launcher" in rest,
           canaries = marked,
           ownPlace = marked && "--location" in rest,
           apk = apk,
           state = state,
           activity = value("--activity"),
           holds = CAR !in rest && "--watchface" !in rest && "--launcher" !in rest,
+          hostEvents = AgloseHost.FLAG in rest,
+          soundMode = sound,
+          soundIsNative = soundIsNative,
+          hasMicrophone = microphone,
+          soundFile = value(AgloseAudio.RECORD)?.let(::File),
         )
       try {
         bridge.start(fresh = "--fresh" in rest, from = value(AgloseSnapshots.FROM))
@@ -1180,6 +1283,52 @@ internal class AgloseBridge(
       SimulatorRuntimeSupport.locateSidecarJars(PLUGINS).firstOrNull { it.name == "$id.jar" }
         ?: fail("no apksim plugin $id: this install has no $PLUGINS/$id.jar")
 
+    /** The options that show [face] with the simulator's own player, which takes it compiled. */
+    private fun facePlayer(face: File): List<String> {
+      val plugin = plugin("wff-runtime")
+      if (SimulatorRuntimeSupport.locateSidecarJars("lib-rcjvm").isEmpty()) {
+        fail(
+          "--dwf-runtime builtin needs the Watch Face Format compiler, lib-rcjvm of compose-preview",
+        )
+      }
+      val environment = SimulatorHostEnvironment.discover()
+      val compiled =
+        ApkDwfExtractor.extractAndCompile(
+          apk = face,
+          javaBinary = File(System.getProperty("java.home"), "bin/java"),
+          robolectricJars =
+            SimulatorRuntimeSupport.locateRobolectricJars(environment.ensureAndroidSidecar),
+          cacheRoot = composeAiCacheDir("simulator"),
+          prepareSkikoNative = environment.prepareSkikoNative,
+        ) ?: fail("no face in the Watch Face Format to compile in $face")
+      return listOf(PLUGIN, plugin.path, "--jvm", "-Dcomposeai.simulator.dwfDir=$compiled")
+    }
+
+    /**
+     * Watch Face Push for an app that installs faces, and the simulator's own player for them where
+     * there is a compiler; [player] says that the launch has that plugin already.
+     */
+    private fun facePush(player: Boolean): List<String> {
+      val push = listOf(PLUGIN, plugin(AgloseFacePush.PLUGIN).path)
+      val library =
+        SimulatorRuntimeSupport.locateSidecarJars("lib-rcjvm").firstOrNull()?.parentFile
+          ?: return push
+      val environment = SimulatorHostEnvironment.discover()
+      return push +
+        (if (player) emptyList() else listOf(PLUGIN, plugin("wff-runtime").path)) +
+        AgloseFacePush.compiler(
+          library,
+          SimulatorRuntimeSupport.locateRobolectricJars(environment.ensureAndroidSidecar),
+          composeAiCacheDir("simulator"),
+        )
+    }
+
+    /** Whether [launcher]'s apksim has `--launcher` on a phone: before, only a watch had it. */
+    fun hasHomeScreen(launcher: File): Boolean = runCatching {
+      "-Dapksim.home=true" in launcher.readText()
+    }
+      .getOrDefault(false)
+
     /** Whether [launcher]'s apksim puts several apps on a device with no window. */
     fun takesSeveral(launcher: File): Boolean = runCatching {
       "HeadlessShell" in launcher.readText()
@@ -1199,7 +1348,8 @@ internal class AgloseBridge(
                                        [--device-kind watch|tv]
                                        [--locale xx-YY] [--appearance dark|light]
                                        [--font-scale N] [--fresh] [--data-from DIR] [--launcher]
-                                       [--watchface FACE] [--activity PKG/CLASS]
+                                       [--watchface FACE [--face-player]] [--wear-renderers]
+                                       [--activity PKG/CLASS]
                                        [--glasses] [--car] [--beside OTHER.apk]...
                                        [--permissions grant|deny|ask]
                                        [--processes declared|one]
@@ -1212,7 +1362,8 @@ internal class AgloseBridge(
                                        [--findings RULES [--findings-ignore RULES]]
                                        [--strict-mode] [--detect-leaks] [--screen-reader]
                                        [--state FILE]... [--state-device NAME]
-                                       [--frames FILE] [--window]
+                                       [--audio host|mute|none] [--audio-record FILE.wav]
+                                       [--frames FILE] [--window] [--host-events DIR]
                                        [--keep-alive | --relaunch] [--no-control]
        android-simulator aglose-bridge --install
 
@@ -1222,7 +1373,7 @@ protocol on stdio. `android-simulator <app.apk> --backend aglose` runs this with
 ordinary options.
 
 --install            download the apksim build this version uses, print its launcher, and exit;
-                     otherwise the first launch downloads it (about 420 MB; Linux only)
+                     otherwise the first launch downloads it (350 to 430 MB; Linux and Apple silicon Macs)
 --apksim <launcher>  another apksim's launcher script; or ANDROID_SIMULATOR_AGLOSE_APKSIM
 --device NAME        apksim's device: phone (default), tablet, foldable, wear, 411x891@2, ...
 --device-kind KIND   watch or tv: what a --device that is only a size is, besides a phone or a tablet
@@ -1231,10 +1382,12 @@ ordinary options.
 --build FIELD=VALUE (repeatable)       as apksim's own
 --fresh              wipe the app's data first
 --data-from DIR      start on a copy of the data in DIR, a snapshot that the `snapshot` command saved
---launcher           on a watch, its own screens around the app: a watch face, the list of apps,
-                     notifications and tiles (not in the apksim build this version downloads)
+--launcher           the device's own screens around the app: a home screen with its icons, shortcuts
+                     and widgets; on a watch a watch face, the list of apps, notifications and tiles
 --watchface FACE     start on this watch face instead of an activity: a class of the app's, or an
                      APK in the Watch Face Format with Google's runtime as the app
+--face-player        draw that APK with the simulator's own player instead, with the face as the app
+--wear-renderers     draw the app's tiles and Wear widgets with the simulator's own renderers
 --activity PKG/CLASS start this activity instead of the launcher one
 --glasses            AI glasses connected to the phone, for an app that shows a screen on them
 --car                show the app's Car App Library service, as a car does (with --device auto)
@@ -1243,8 +1396,7 @@ ordinary options.
 --permissions POLICY how the app's permission requests are answered: grant (default), deny, or
                      ask, which waits for the `permissions` command's `answer`
 --processes WHICH    declared (default) gives each `android:process` of the app a process of its own
-                     when something first calls into it; one runs them all in the app's (the
-                     apksim build this version downloads does only that)
+                     when something first calls into it; one runs them all in the app's
 --wifi, --cellular   whether each is on at the start: Wi-Fi is, mobile data is not
 --inspect-network    record what the app sends and receives from its start (the `http` command)
 --no-inspect-network start apksim without its network inspector
@@ -1263,11 +1415,17 @@ ordinary options.
 --state FILE         a device's state (JSON or YAML, repeatable): each section is a command and its
                      arguments, applied before the first screen; --state-device (phone) is the name
                      that its `devices` may have more for. Its `clock` is --clock and --timezone here
+--audio MODE         host plays the app's sound on this computer (with --window the default), mute
+                     only keeps its time and serves the `audio` command (the default without), none
+                     leaves the app without sound and its decoders; --audio-record FILE writes a WAV
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format
+--host-events DIR    say what the app asks of this computer (a link, a share, a file picker, what it
+                     copies) as the simulator's `handoff`, `pick` and `clipboard` events, with
+                     copies of what it shares in DIR
 --window             show the app in the simulator's desktop window
 --keep-alive         when the app ends, say so (an `exit` event) and wait for `restart` or `quit`
 --relaunch           when the app finishes, start it again with its data, and when Back leaves it,
-                     open it again, as there is no home screen
+                     open it again, unless --launcher gives it a home screen
 --no-control         read no commands: run until the window is closed or the app ends"""
   }
 }

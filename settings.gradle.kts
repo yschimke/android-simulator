@@ -68,6 +68,11 @@ include(":simulator-core")
 
 project(":simulator-core").projectDir = file("simulator/core")
 
+// `:simulator-core`'s Robolectric tests that are on TestBalloon.
+include(":simulator-core-testballoon")
+
+project(":simulator-core-testballoon").projectDir = file("simulator/core-testballoon")
+
 include(":simulator-aglose-apksim")
 
 project(":simulator-aglose-apksim").projectDir = file("simulator/aglose-apksim")
@@ -92,9 +97,32 @@ include(":simulator-apksim-plugin-api")
 
 project(":simulator-apksim-plugin-api").projectDir = file("simulator/apksim-plugins/api")
 
+include(":simulator-apksim-plugin-app-data")
+
+project(":simulator-apksim-plugin-app-data").projectDir = file("simulator/apksim-plugins/app-data")
+
+include(":simulator-apksim-plugin-host")
+
+project(":simulator-apksim-plugin-host").projectDir = file("simulator/apksim-plugins/host")
+
 include(":simulator-apksim-plugin-inspect")
 
 project(":simulator-apksim-plugin-inspect").projectDir = file("simulator/apksim-plugins/inspect")
+
+include(":simulator-apksim-plugin-wear-renderers")
+
+project(":simulator-apksim-plugin-wear-renderers").projectDir =
+  file("simulator/apksim-plugins/wear-renderers")
+
+include(":simulator-apksim-plugin-wff-runtime")
+
+project(":simulator-apksim-plugin-wff-runtime").projectDir =
+  file("simulator/apksim-plugins/wff-runtime")
+
+include(":simulator-apksim-plugin-watch-face-push")
+
+project(":simulator-apksim-plugin-watch-face-push").projectDir =
+  file("simulator/apksim-plugins/watch-face-push")
 
 include(":simulator-apksim-plugin-play-services")
 
@@ -353,6 +381,10 @@ include(":samples:usb")
 // An app with widgets, shortcuts and notifications, for the system UI screenshots.
 include(":samples:sysui")
 include(":samples:wearsysui")
+
+// An app that installs watch faces with Watch Face Push, and the faces (Watch Face Format, no code).
+include(":samples:facepush")
+include(":samples:pushedface")
 
 // Glance Wear widgets with known layout faults, shown as compatibility tiles and in the widgets list.
 include(":samples:wearwidgets")

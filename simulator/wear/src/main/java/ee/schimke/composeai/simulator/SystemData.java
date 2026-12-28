@@ -29,7 +29,7 @@ final class SystemData {
   private static final String PIPELINE = "androidx.wear.protolayout.expression.pipeline.";
   private static final String EXPRESSION = "androidx.wear.protolayout.expression.";
 
-  private final Application app;
+  private final ClassLoader classes;
   /** The current values by key name ({@code HEART_RATE_BPM}, ...), as JSON numbers. */
   private final Map<String, Number> values = new LinkedHashMap<>();
   /** Every renderer's receiver, with the executor it asked to be called on. */
@@ -38,7 +38,12 @@ final class SystemData {
   private final List<Runnable> listeners = new ArrayList<>();
 
   SystemData(Application app) {
-    this.app = app;
+    this(app.getClassLoader());
+  }
+
+  /** [classes] has protolayout: the app's, or the renderer's own. */
+  SystemData(ClassLoader classes) {
+    this.classes = classes;
     values.put("HEART_RATE_BPM", 72f);
     values.put("HEART_RATE_ACCURACY", 3);
     values.put("DAILY_STEPS", 4200);
@@ -135,8 +140,8 @@ final class SystemData {
   /** Whether the app carries the protolayout health keys this needs. */
   boolean available() {
     try {
-      Class.forName(EXPRESSION + "PlatformHealthSources$Keys", false, app.getClassLoader());
-      Class.forName(PIPELINE + "PlatformDataProvider", false, app.getClassLoader());
+      Class.forName(EXPRESSION + "PlatformHealthSources$Keys", false, classes);
+      Class.forName(PIPELINE + "PlatformDataProvider", false, classes);
       return true;
     } catch (ClassNotFoundException e) {
       return false;
@@ -185,7 +190,7 @@ final class SystemData {
             }
           }
         };
-    return Proxy.newProxyInstance(app.getClassLoader(), new Class<?>[] {type}, handler);
+    return Proxy.newProxyInstance(classes, new Class<?>[] {type}, handler);
   }
 
   private void publish() {
@@ -263,6 +268,6 @@ final class SystemData {
   }
 
   private Class<?> load(String name) throws ClassNotFoundException {
-    return Class.forName(name, true, app.getClassLoader());
+    return Class.forName(name, true, classes);
   }
 }

@@ -23,6 +23,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
   private val cast = AgloseCast(app)
   private val nearby = AgloseNearby(app)
   private val home = AgloseHome(app)
+  private val credentials = AgloseCredentials(app)
 
   /**
    * After each start: what apksim shows a sheet for goes through at once, as the simulator has it.
@@ -50,7 +51,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
   }
 
   fun handle(cmd: String, request: JsonObject): JsonObject {
-    // `push` is there without the plugin.
+    // A message goes through apksim's own `push` without the plugin.
     require(enabled || cmd == "firebase") {
       "$cmd: this apksim build has no Play services; name one with ${AgloseBridge.LAUNCHER_ENV}"
     }
@@ -70,6 +71,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
       "cast" -> cast.handle(request)
       "nearby" -> nearby.handle(request)
       "gmsHome" -> home.handle(request)
+      "credentials" -> credentials.handle(request)
       "referrer" -> {
         request.string("referrer")?.let { act("referrer ${token("referrer", it)}") }
         buildJsonObject { put("referrer", act("referrer")) }
@@ -488,8 +490,11 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
 
   private fun firebase(request: JsonObject): JsonObject =
     when (val action = request.string("action")) {
+      // Only the plugin gives the app's client a token.
       "fcmToken" ->
-        buildJsonObject { act("push token").takeIf { it != "none" }?.let { put("token", it) } }
+        buildJsonObject {
+          if (enabled) act("fcm token").takeIf { it != "none" }?.let { put("token", it) }
+        }
       "fcmSend" -> {
         val notification = request["notification"] as? JsonObject
         val message = buildJsonObject {
@@ -503,7 +508,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
         }
         buildJsonObject {
           put("delivered", true)
-          put("status", act("push $message"))
+          put("status", act("${if (enabled) "fcm" else "push"} $message"))
         }
       }
       else -> unsupported("firebase", "$action", "fcmSend or fcmToken")
@@ -590,6 +595,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
         "cast" to AgloseCast.FIELDS,
         "nearby" to AgloseNearby.FIELDS,
         "gmsHome" to AgloseHome.FIELDS,
+        "credentials" to AgloseCredentials.FIELDS,
         "firebase" to setOf("action", "data", "notification"),
       )
 

@@ -10,12 +10,14 @@ plugins {
   id("composeai.base-conventions")
   id("composeai.jvm-conventions")
   alias(libs.plugins.kotlin.jvm)
+  alias(libs.plugins.testballoon)
 }
 
 dependencies {
   implementation(libs.kotlinx.serialization.json)
 
   testImplementation(kotlin("test"))
+  testImplementation(libs.testballoon.framework.core)
   testImplementation(libs.junit)
   // The CLI's hub, which the world joins as one more node.
   testImplementation(project(":simulator-launch"))

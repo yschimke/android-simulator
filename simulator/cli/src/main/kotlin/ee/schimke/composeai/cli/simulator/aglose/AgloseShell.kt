@@ -29,7 +29,7 @@ internal class AgloseShell(private val watch: AgloseWatch, private val app: () -
       }
       "home" -> {
         act("home")
-        buildJsonObject { watch.surface()?.let { put("surface", it) } }
+        watch.home()
       }
       "kill" ->
         buildJsonObject {

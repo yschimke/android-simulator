@@ -1,138 +1,126 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.simulator.launch.ApkConversionCache
 import ee.schimke.composeai.simulator.launch.SimulatorJvm
 import java.io.File
 import java.nio.file.Files
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class LaunchCommandTest {
-
-  private fun fixture(block: (File) -> Unit) {
-    val root = Files.createTempDirectory("launch").toFile()
-    try {
-      block(root)
-    } finally {
-      root.deleteRecursively()
+val LaunchCommandTest by testSuite {
+  test("the project's sdk dir wins over the working directory's") {
+    fixture { root ->
+      val projectSdk = File(root, "project-sdk").sdk(36)
+      val project = File(root, "app").apply { child("local.properties", "sdk.dir=$projectSdk") }
+      val elsewhere = File(root, "elsewhere").apply { mkdirs() }
+      val jar =
+        AndroidSimulatorCommand.androidJar(
+          listOf(project),
+          cwd = elsewhere,
+          env = { null },
+          defaults = emptyList(),
+        )
+      assertEquals(File(projectSdk, "platforms/android-36/android.jar"), jar)
     }
   }
 
-  private fun File.child(name: String, text: String = name): File =
-    File(this, name).apply {
-      parentFile.mkdirs()
-      writeText(text)
+  test("an apk finds the local properties of the build above it") {
+    fixture { root ->
+      val sdk = File(root, "sdk").sdk(35)
+      root.child("app/local.properties", "sdk.dir=$sdk")
+      val apk = root.child("app/app/build/outputs/apk/debug/app-debug.apk")
+      val jar =
+        AndroidSimulatorCommand.androidJar(
+          listOf(apk),
+          cwd = File(root, "nowhere"),
+          env = { null },
+          defaults = emptyList(),
+        )
+      assertEquals(File(sdk, "platforms/android-35/android.jar"), jar)
     }
-
-  // -----------------------------------------------------------------------------------------------
-  // The Android SDK
-
-  private fun File.sdk(level: Int): File = also { child("platforms/android-$level/android.jar") }
-
-  @Test
-  fun `the project's sdk dir wins over the working directory's`() = fixture { root ->
-    val projectSdk = File(root, "project-sdk").sdk(36)
-    val project = File(root, "app").apply { child("local.properties", "sdk.dir=$projectSdk") }
-    val elsewhere = File(root, "elsewhere").apply { mkdirs() }
-    val jar =
-      AndroidSimulatorCommand.androidJar(
-        listOf(project),
-        cwd = elsewhere,
-        env = { null },
-        defaults = emptyList(),
-      )
-    assertEquals(File(projectSdk, "platforms/android-36/android.jar"), jar)
   }
 
-  @Test
-  fun `an apk finds the local properties of the build above it`() = fixture { root ->
-    val sdk = File(root, "sdk").sdk(35)
-    root.child("app/local.properties", "sdk.dir=$sdk")
-    val apk = root.child("app/app/build/outputs/apk/debug/app-debug.apk")
-    val jar =
-      AndroidSimulatorCommand.androidJar(
-        listOf(apk),
-        cwd = File(root, "nowhere"),
-        env = { null },
-        defaults = emptyList(),
-      )
-    assertEquals(File(sdk, "platforms/android-35/android.jar"), jar)
+  test("a sdk dir with no platform falls back to ANDROID_HOME") {
+    fixture { root ->
+      val home = File(root, "android-home").sdk(37)
+      val project = File(root, "app").apply { child("local.properties", "sdk.dir=$root/missing") }
+      val jar =
+        AndroidSimulatorCommand.androidJar(
+          listOf(project),
+          cwd = project,
+          env = { if (it == "ANDROID_HOME") home.path else null },
+          defaults = emptyList(),
+        )
+      assertEquals(File(home, "platforms/android-37/android.jar"), jar)
+    }
   }
 
-  @Test
-  fun `a sdk dir with no platform falls back to ANDROID_HOME`() = fixture { root ->
-    val home = File(root, "android-home").sdk(37)
-    val project = File(root, "app").apply { child("local.properties", "sdk.dir=$root/missing") }
-    val jar =
-      AndroidSimulatorCommand.androidJar(
-        listOf(project),
-        cwd = project,
-        env = { if (it == "ANDROID_HOME") home.path else null },
-        defaults = emptyList(),
-      )
-    assertEquals(File(home, "platforms/android-37/android.jar"), jar)
+  test("with nothing set, Android Studio's own SDK is found") {
+    fixture { root ->
+      val studio = File(root, "home/Android/Sdk").sdk(36)
+      val roots = AndroidSimulatorCommand.defaultSdkRoots(env = { null }, home = "$root/home")
+      val jar =
+        AndroidSimulatorCommand.androidJar(
+          listOf(root),
+          cwd = root,
+          env = { null },
+          defaults = roots,
+        )
+      assertEquals(File(studio, "platforms/android-36/android.jar"), jar)
+      val windows =
+        AndroidSimulatorCommand.defaultSdkRoots(
+          env = { if (it == "LOCALAPPDATA") "C:/Users/me/AppData/Local" else null },
+          home = null,
+        )
+      assertEquals(listOf(File("C:/Users/me/AppData/Local", "Android/Sdk")), windows)
+    }
   }
 
-  @Test
-  fun `with nothing set, Android Studio's own SDK is found`() = fixture { root ->
-    val studio = File(root, "home/Android/Sdk").sdk(36)
-    val roots = AndroidSimulatorCommand.defaultSdkRoots(env = { null }, home = "$root/home")
-    val jar =
-      AndroidSimulatorCommand.androidJar(listOf(root), cwd = root, env = { null }, defaults = roots)
-    assertEquals(File(studio, "platforms/android-36/android.jar"), jar)
-    val windows =
-      AndroidSimulatorCommand.defaultSdkRoots(
-        env = { if (it == "LOCALAPPDATA") "C:/Users/me/AppData/Local" else null },
-        home = null,
+  test("no sdk anywhere is null") {
+    fixture { root ->
+      assertNull(
+        AndroidSimulatorCommand.androidJar(
+          listOf(root),
+          cwd = root,
+          env = { null },
+          defaults = emptyList(),
+        ),
       )
-    assertEquals(listOf(File("C:/Users/me/AppData/Local", "Android/Sdk")), windows)
-  }
-
-  @Test
-  fun `no sdk anywhere is null`() = fixture { root ->
-    assertNull(
-      AndroidSimulatorCommand.androidJar(
-        listOf(root),
-        cwd = root,
-        env = { null },
-        defaults = emptyList(),
-      ),
-    )
+    }
   }
 
   // -----------------------------------------------------------------------------------------------
   // ApkConversionCache
+  test("an apk converts once per converter, then comes from the cache") {
+    fixture { root ->
+      val apk = root.child("app.apk", "dex bytes")
+      val cache = ApkConversionCache(File(root, "cache"))
+      var conversions = 0
+      val convert: (File, File?) -> String = { out, _ ->
+        conversions++
+        out.writeText("classes")
+        """{"classes":1}"""
+      }
 
-  @Test
-  fun `an apk converts once per converter, then comes from the cache`() = fixture { root ->
-    val apk = root.child("app.apk", "dex bytes")
-    val cache = ApkConversionCache(File(root, "cache"))
-    var conversions = 0
-    val convert: (File, File?) -> String = { out, _ ->
-      conversions++
-      out.writeText("classes")
-      """{"classes":1}"""
+      val first = cache.ensure(apk, "stamp-a", convert)
+      val second = cache.ensure(apk, "stamp-a", convert)
+
+      assertEquals(1, conversions)
+      assertFalse(first.cached)
+      assertTrue(second.cached)
+      assertEquals(first.classesJar, second.classesJar)
+      assertEquals("""{"classes":1}""", second.summary)
+      assertEquals(
+        apk.absolutePath,
+        File(first.classesJar.parentFile.parentFile, "source.txt").readText().trim(),
+      )
     }
-
-    val first = cache.ensure(apk, "stamp-a", convert)
-    val second = cache.ensure(apk, "stamp-a", convert)
-
-    assertEquals(1, conversions)
-    assertFalse(first.cached)
-    assertTrue(second.cached)
-    assertEquals(first.classesJar, second.classesJar)
-    assertEquals("""{"classes":1}""", second.summary)
-    assertEquals(
-      apk.absolutePath,
-      File(first.classesJar.parentFile.parentFile, "source.txt").readText().trim(),
-    )
   }
 
-  @Test
-  fun `a rebuilt apk or a new converter converts again, and replaces the old stamp`() =
+  test("a rebuilt apk or a new converter converts again, and replaces the old stamp") {
     fixture { root ->
       val apk = root.child("app.apk", "v1")
       val cache = ApkConversionCache(File(root, "cache"))
@@ -153,52 +141,54 @@ class LaunchCommandTest {
       assertTrue(rebuilt.classesJar.exists())
       assertFalse(newConverter.classesJar.exists(), "the earlier build of the same path is removed")
     }
+  }
 
-  @Test
-  fun `a failed conversion leaves nothing behind`() = fixture { root ->
-    val apk = root.child("app.apk")
-    val cache = ApkConversionCache(File(root, "cache"))
-    val failure = runCatching {
-      cache.ensure(apk, "stamp") { out, _ ->
-        out.writeText("half")
-        error("dex2jar fell over")
+  test("a failed conversion leaves nothing behind") {
+    fixture { root ->
+      val apk = root.child("app.apk")
+      val cache = ApkConversionCache(File(root, "cache"))
+      val failure = runCatching {
+        cache.ensure(apk, "stamp") { out, _ ->
+          out.writeText("half")
+          error("dex2jar fell over")
+        }
       }
+      assertTrue(failure.isFailure)
+      val retried =
+        cache.ensure(apk, "stamp") { out, _ ->
+          out.writeText("classes")
+          "{}"
+        }
+      assertFalse(retried.cached)
+      assertEquals("classes", retried.classesJar.readText())
     }
-    assertTrue(failure.isFailure)
-    val retried =
-      cache.ensure(apk, "stamp") { out, _ ->
+  }
+
+  test("only the most recently used apks are kept") {
+    fixture { root ->
+      val cache = ApkConversionCache(File(root, "cache"), keepApks = 2)
+      val entries =
+        (1..3).map { i ->
+          val apk = root.child("app$i.apk", "apk $i")
+          cache
+            .ensure(apk, "stamp") { out, _ ->
+              out.writeText("classes")
+              "{}"
+            }
+            .also { it.classesJar.parentFile.parentFile.setLastModified(1_000L * i) }
+        }
+      // A fourth use prunes down to two.
+      cache.ensure(root.child("app4.apk", "apk 4"), "stamp") { out, _ ->
         out.writeText("classes")
         "{}"
       }
-    assertFalse(retried.cached)
-    assertEquals("classes", retried.classesJar.readText())
-  }
-
-  @Test
-  fun `only the most recently used apks are kept`() = fixture { root ->
-    val cache = ApkConversionCache(File(root, "cache"), keepApks = 2)
-    val entries =
-      (1..3).map { i ->
-        val apk = root.child("app$i.apk", "apk $i")
-        cache
-          .ensure(apk, "stamp") { out, _ ->
-            out.writeText("classes")
-            "{}"
-          }
-          .also { it.classesJar.parentFile.parentFile.setLastModified(1_000L * i) }
-      }
-    // A fourth use prunes down to two.
-    cache.ensure(root.child("app4.apk", "apk 4"), "stamp") { out, _ ->
-      out.writeText("classes")
-      "{}"
+      assertFalse(entries[0].classesJar.exists())
+      assertFalse(entries[1].classesJar.exists())
+      assertTrue(entries[2].classesJar.exists())
     }
-    assertFalse(entries[0].classesJar.exists())
-    assertFalse(entries[1].classesJar.exists())
-    assertTrue(entries[2].classesJar.exists())
   }
 
-  @Test
-  fun `the converter stamp follows the converter, not the rest of the simulator host`() =
+  test("the converter stamp follows the converter, not the rest of the simulator host") {
     fixture { root ->
       val platform = root.child("android-36/android.jar", "platform")
       val host = File(root, "simulator-host.jar")
@@ -226,9 +216,9 @@ class LaunchCommandTest {
       dex2jar.writeText("d2j v2")
       assertTrue(before != ApkConversionCache.converterStamp(listOf(host, dex2jar), platform))
     }
+  }
 
-  @Test
-  fun `a rebuilt apk is converted from its previous build, which is then removed`() =
+  test("a rebuilt apk is converted from its previous build, which is then removed") {
     fixture { root ->
       val apk = root.child("app.apk", "build 1")
       val cache = ApkConversionCache(File(root, "cache"))
@@ -248,70 +238,64 @@ class LaunchCommandTest {
       assertFalse(first.apkDir.exists(), "the superseded build is removed")
       assertTrue(second.classesJar.isFile)
     }
-
-  @Test
-  fun `an entry in use is never pruned`() = fixture { root ->
-    val cache = ApkConversionCache(File(root, "cache"), keepApks = 1)
-    val convert: (File, File?) -> String = { out, _ ->
-      out.writeText("classes")
-      "{}"
-    }
-    val running = cache.ensure(root.child("a.apk", "a"), "stamp", convert)
-    cache.use(running).use {
-      // A newer APK's conversion would evict the older one, but its simulator still runs.
-      cache.ensure(root.child("b.apk", "b"), "stamp", convert)
-      assertTrue(running.classesJar.isFile)
-    }
-    cache.ensure(root.child("c.apk", "c"), "stamp", convert)
-    assertFalse(running.classesJar.exists(), "evicted once released")
   }
 
-  @Test
-  fun `pruning deletes an entry but never its lock files`() = fixture { root ->
-    val cacheDir = File(root, "cache")
-    val cache = ApkConversionCache(cacheDir, keepApks = 1)
-    val convert: (File, File?) -> String = { out, _ ->
-      out.writeText("classes")
-      "{}"
-    }
-    val old = cache.ensure(root.child("a.apk", "a"), "stamp", convert)
-    cache.use(old).close()
-    cache.ensure(root.child("b.apk", "b"), "stamp", convert)
-    assertFalse(old.apkDir.exists())
-    // A waiter may hold these inodes: unlinking one would let a newcomer lock a fresh file.
-    assertTrue(File(cacheDir, "${old.apkDir.name}.lock").isFile)
-    assertTrue(File(cacheDir, "${old.apkDir.name}.inuse").isFile)
-  }
-
-  @Test
-  fun `the cache is held under its size cap`() = fixture { root ->
-    val cache = ApkConversionCache(File(root, "cache"), maxBytes = 25)
-    val entries =
-      (1..3).map { i ->
-        cache
-          .ensure(root.child("app$i.apk", "apk $i"), "stamp") { out, _ ->
-            out.writeText("0123456789")
-            "{}"
-          }
-          .also { it.apkDir.setLastModified(1_000L * i) }
+  test("an entry in use is never pruned") {
+    fixture { root ->
+      val cache = ApkConversionCache(File(root, "cache"), keepApks = 1)
+      val convert: (File, File?) -> String = { out, _ ->
+        out.writeText("classes")
+        "{}"
       }
-    // Each entry, with its summary and source path, is over the cap: only the newest is kept.
-    assertFalse(entries[0].classesJar.exists())
-    assertFalse(entries[1].classesJar.exists())
-    assertTrue(entries[2].classesJar.exists())
+      val running = cache.ensure(root.child("a.apk", "a"), "stamp", convert)
+      cache.use(running).use {
+        // A newer APK's conversion would evict the older one, but its simulator still runs.
+        cache.ensure(root.child("b.apk", "b"), "stamp", convert)
+        assertTrue(running.classesJar.isFile)
+      }
+      cache.ensure(root.child("c.apk", "c"), "stamp", convert)
+      assertFalse(running.classesJar.exists(), "evicted once released")
+    }
   }
 
-  // -----------------------------------------------------------------------------------------------
-  // SimulatorJava
-
-  private fun jdk(root: File, name: String, version: String): File =
-    File(root, name).apply {
-      child("release", "IMPLEMENTOR=\"x\"\nJAVA_VERSION=\"$version\"\n")
-      child("bin/java", "#!/bin/sh")
+  test("pruning deletes an entry but never its lock files") {
+    fixture { root ->
+      val cacheDir = File(root, "cache")
+      val cache = ApkConversionCache(cacheDir, keepApks = 1)
+      val convert: (File, File?) -> String = { out, _ ->
+        out.writeText("classes")
+        "{}"
+      }
+      val old = cache.ensure(root.child("a.apk", "a"), "stamp", convert)
+      cache.use(old).close()
+      cache.ensure(root.child("b.apk", "b"), "stamp", convert)
+      assertFalse(old.apkDir.exists())
+      // A waiter may hold these inodes: unlinking one would let a newcomer lock a fresh file.
+      assertTrue(File(cacheDir, "${old.apkDir.name}.lock").isFile)
+      assertTrue(File(cacheDir, "${old.apkDir.name}.inuse").isFile)
     }
+  }
 
-  @Test
-  fun `java versions parse to their feature release`() {
+  test("the cache is held under its size cap") {
+    fixture { root ->
+      val cache = ApkConversionCache(File(root, "cache"), maxBytes = 25)
+      val entries =
+        (1..3).map { i ->
+          cache
+            .ensure(root.child("app$i.apk", "apk $i"), "stamp") { out, _ ->
+              out.writeText("0123456789")
+              "{}"
+            }
+            .also { it.apkDir.setLastModified(1_000L * i) }
+        }
+      // Each entry, with its summary and source path, is over the cap: only the newest is kept.
+      assertFalse(entries[0].classesJar.exists())
+      assertFalse(entries[1].classesJar.exists())
+      assertTrue(entries[2].classesJar.exists())
+    }
+  }
+
+  test("java versions parse to their feature release") {
     assertEquals(21, SimulatorJava.parseFeature("21.0.2"))
     assertEquals(25, SimulatorJava.parseFeature("25"))
     assertEquals(8, SimulatorJava.parseFeature("1.8.0_402"))
@@ -319,24 +303,24 @@ class LaunchCommandTest {
     assertNull(SimulatorJava.parseFeature("unknown"))
   }
 
-  @Test
-  fun `the first jdk that is new enough wins, skipping older ones`() = fixture { root ->
-    val old = jdk(root, "jdk17", "17.0.20")
-    val new = jdk(root, "jdk25", "25.0.5")
-    val result =
-      SimulatorJava.resolve(
-        explicit = null,
-        env = { if (it == "JAVA_HOME") new.path else null },
-        ownHome = old.path,
+  test("the first jdk that is new enough wins, skipping older ones") {
+    fixture { root ->
+      val old = jdk(root, "jdk17", "17.0.20")
+      val new = jdk(root, "jdk25", "25.0.5")
+      val result =
+        SimulatorJava.resolve(
+          explicit = null,
+          env = { if (it == "JAVA_HOME") new.path else null },
+          ownHome = old.path,
+        )
+      assertEquals(
+        SimulatorJava.Result.Found(SimulatorJava.Java(File(new, "bin/java"), 25)),
+        result,
       )
-    assertEquals(
-      SimulatorJava.Result.Found(SimulatorJava.Java(File(new, "bin/java"), 25)),
-      result,
-    )
+    }
   }
 
-  @Test
-  fun `an explicit jdk that is too old is an error, not a cue to look elsewhere`() =
+  test("an explicit jdk that is too old is an error, not a cue to look elsewhere") {
     fixture { root ->
       val old = jdk(root, "jdk17", "17.0.20")
       val new = jdk(root, "jdk25", "25.0.5")
@@ -349,59 +333,34 @@ class LaunchCommandTest {
       assertTrue(result is SimulatorJava.Result.NotFound)
       assertTrue(result.tried.single().contains("Java 17"), result.tried.toString())
     }
-
-  private fun writeElf64WithInterp(file: File, interpreter: String) {
-    val interpBytes = (interpreter + "\u0000").toByteArray(Charsets.UTF_8)
-    val phoff = 64
-    val phentsize = 56
-    val interpOffset = phoff + phentsize
-    val total = interpOffset + interpBytes.size
-    val buf = java.nio.ByteBuffer.allocate(total).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-    buf.put(0, 0x7f.toByte())
-    buf.put(1, 'E'.code.toByte())
-    buf.put(2, 'L'.code.toByte())
-    buf.put(3, 'F'.code.toByte())
-    buf.put(4, 2.toByte()) // ELF64
-    buf.put(5, 1.toByte()) // little-endian
-    buf.putLong(32, phoff.toLong())
-    buf.putShort(54, phentsize.toShort())
-    buf.putShort(56, 1.toShort())
-    // PT_INTERP program header
-    buf.putInt(phoff, 3)
-    buf.putLong(phoff + 8, interpOffset.toLong())
-    buf.putLong(phoff + 32, interpBytes.size.toLong())
-    buf.position(interpOffset)
-    buf.put(interpBytes)
-    file.parentFile.mkdirs()
-    file.writeBytes(buf.array())
   }
 
-  @Test
-  fun `grte-linked jdk is detected by elf interpreter and path`() = fixture { root ->
-    val grteByElf = File(root, "grte-elf/bin/java")
-    writeElf64WithInterp(grteByElf, "/usr/grte/v5/lib64/ld-linux-x86-64.so.2")
-    assertEquals(
-      "/usr/grte/v5/lib64/ld-linux-x86-64.so.2",
-      SimulatorJava.elfInterpreter(grteByElf),
-    )
-    assertTrue(SimulatorJava.isGrteJdk(grteByElf))
+  test("grte-linked jdk is detected by elf interpreter and path") {
+    fixture { root ->
+      val grteByElf = File(root, "grte-elf/bin/java")
+      writeElf64WithInterp(grteByElf, "/usr/grte/v5/lib64/ld-linux-x86-64.so.2")
+      assertEquals(
+        "/usr/grte/v5/lib64/ld-linux-x86-64.so.2",
+        SimulatorJava.elfInterpreter(grteByElf),
+      )
+      assertTrue(SimulatorJava.isGrteJdk(grteByElf))
 
-    val standardByElf = File(root, "std-elf/bin/java")
-    writeElf64WithInterp(standardByElf, "/lib64/ld-linux-x86-64.so.2")
-    assertEquals("/lib64/ld-linux-x86-64.so.2", SimulatorJava.elfInterpreter(standardByElf))
-    assertFalse(SimulatorJava.isGrteJdk(standardByElf))
+      val standardByElf = File(root, "std-elf/bin/java")
+      writeElf64WithInterp(standardByElf, "/lib64/ld-linux-x86-64.so.2")
+      assertEquals("/lib64/ld-linux-x86-64.so.2", SimulatorJava.elfInterpreter(standardByElf))
+      assertFalse(SimulatorJava.isGrteJdk(standardByElf))
 
-    val grteByPath =
-      File(root, "usr/local/buildtools/java/jdk/bin/java").apply {
-        parentFile.mkdirs()
-        writeText("#!/bin/sh")
-      }
-    assertNull(SimulatorJava.elfInterpreter(grteByPath))
-    assertTrue(SimulatorJava.isGrteJdk(grteByPath))
+      val grteByPath =
+        File(root, "usr/local/buildtools/java/jdk/bin/java").apply {
+          parentFile.mkdirs()
+          writeText("#!/bin/sh")
+        }
+      assertNull(SimulatorJava.elfInterpreter(grteByPath))
+      assertTrue(SimulatorJava.isGrteJdk(grteByPath))
+    }
   }
 
-  @Test
-  fun `a grte-linked default jdk falls back to a standard system jdk when available`() =
+  test("a grte-linked default jdk falls back to a standard system jdk when available") {
     fixture { root ->
       val grte = jdk(root, "usr/local/buildtools/java/jdk", "21.0.5")
       val system = jdk(root, "jvm/java-21-openjdk-amd64", "21.0.6")
@@ -417,26 +376,27 @@ class LaunchCommandTest {
         result,
       )
     }
-
-  @Test
-  fun `an explicit --java grte jdk is honored without falling back`() = fixture { root ->
-    val grte = jdk(root, "usr/local/buildtools/java/jdk", "21.0.5")
-    val system = jdk(root, "jvm/java-21-openjdk-amd64", "21.0.6")
-    val result =
-      SimulatorJava.resolve(
-        explicit = grte.path,
-        env = { null },
-        ownHome = system.path,
-        systemJdks = listOf(system),
-      )
-    assertEquals(
-      SimulatorJava.Result.Found(SimulatorJava.Java(File(grte, "bin/java"), 21)),
-      result,
-    )
   }
 
-  @Test
-  fun `a grte-linked jdk is still used as a last resort when no standard jdk qualifies`() =
+  test("an explicit --java grte jdk is honored without falling back") {
+    fixture { root ->
+      val grte = jdk(root, "usr/local/buildtools/java/jdk", "21.0.5")
+      val system = jdk(root, "jvm/java-21-openjdk-amd64", "21.0.6")
+      val result =
+        SimulatorJava.resolve(
+          explicit = grte.path,
+          env = { null },
+          ownHome = system.path,
+          systemJdks = listOf(system),
+        )
+      assertEquals(
+        SimulatorJava.Result.Found(SimulatorJava.Java(File(grte, "bin/java"), 21)),
+        result,
+      )
+    }
+  }
+
+  test("a grte-linked jdk is still used as a last resort when no standard jdk qualifies") {
     fixture { root ->
       val grte = jdk(root, "usr/local/buildtools/java/jdk", "21.0.5")
       val result =
@@ -451,12 +411,11 @@ class LaunchCommandTest {
         result,
       )
     }
+  }
 
   // -----------------------------------------------------------------------------------------------
   // The launched command
-
-  @Test
-  fun `the simulator command carries the options as system properties, apk first`() {
+  test("the simulator command carries the options as system properties, apk first") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("/jdk/bin/java"),
@@ -505,8 +464,7 @@ class LaunchCommandTest {
     )
   }
 
-  @Test
-  fun `a window launch with the defaults sets neither headless nor control`() {
+  test("a window launch with the defaults sets neither headless nor control") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -536,8 +494,7 @@ class LaunchCommandTest {
     assertFalse(command.any { it.startsWith("-Dcomposeai.simulator.globalStatusBar") })
   }
 
-  @Test
-  fun `the Wear launcher and its tiles become system properties`() {
+  test("the Wear launcher and its tiles become system properties") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -562,8 +519,7 @@ class LaunchCommandTest {
     assertTrue("-Dcomposeai.simulator.tiles=.StatusTile,com.example.WeatherTile" in command)
   }
 
-  @Test
-  fun `the Wear global status bar flag becomes a system property`() {
+  test("the Wear global status bar flag becomes a system property") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -589,8 +545,7 @@ class LaunchCommandTest {
     assertTrue("-Dcomposeai.simulator.globalStatusBar=true" in command)
   }
 
-  @Test
-  fun `host natives lead java library path, and a user's own setting wins`() {
+  test("host natives lead java library path, and a user's own setting wins") {
     val libraryPath =
       AndroidSimulatorCommand.withJvmLibraryPath(
         listOf(File("/cache/host-natives/files/ab/linux-x86_64")),
@@ -629,8 +584,7 @@ class LaunchCommandTest {
     assertTrue(withUser.indexOf("-Djava.library.path=/mine") > ours)
   }
 
-  @Test
-  fun `a device preset becomes a system property`() {
+  test("a device preset becomes a system property") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -654,8 +608,7 @@ class LaunchCommandTest {
     assertTrue("foldable" in AndroidSimulatorCommand.DEVICES)
   }
 
-  @Test
-  fun `each --display joins one system property`() {
+  test("each --display joins one system property") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -678,8 +631,7 @@ class LaunchCommandTest {
     assertTrue("-Dcomposeai.simulator.displays=1280x720@mdpi,name=TV;rear" in command)
   }
 
-  @Test
-  fun `a build fingerprint becomes a system property, and is absent by default`() {
+  test("a build fingerprint becomes a system property, and is absent by default") {
     fun command(fingerprint: String?) =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -706,8 +658,7 @@ class LaunchCommandTest {
     assertTrue(command(null).none { it.startsWith("-Dcomposeai.simulator.fingerprint") })
   }
 
-  @Test
-  fun `a launcher launch passes the home screen and the widgets to place`() {
+  test("a launcher launch passes the home screen and the widgets to place") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -735,8 +686,7 @@ class LaunchCommandTest {
     )
   }
 
-  @Test
-  fun `a max heap becomes the simulator jvm's -Xmx`() {
+  test("a max heap becomes the simulator jvm's -Xmx") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -760,8 +710,7 @@ class LaunchCommandTest {
     assertTrue(command.indexOf("-Xmx2g") < command.indexOf("-cp"))
   }
 
-  @Test
-  fun `the simulator heap defaults to an eighth of the machine, within bounds`() {
+  test("the simulator heap defaults to an eighth of the machine, within bounds") {
     val gb = 1L shl 30
     assertEquals("2048m", AndroidSimulatorCommand.defaultMaxHeap(64 * gb))
     assertEquals("2048m", AndroidSimulatorCommand.defaultMaxHeap(16 * gb))
@@ -770,8 +719,7 @@ class LaunchCommandTest {
     assertEquals("768m", AndroidSimulatorCommand.defaultMaxHeap(null))
   }
 
-  @Test
-  fun `every simulator collects periodically, so idle graphics release their native memory`() {
+  test("every simulator collects periodically, so idle graphics release their native memory") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -793,8 +741,7 @@ class LaunchCommandTest {
     assertTrue(command.indexOf("-XX:G1PeriodicGCInterval=5000") in 1 until command.indexOf("-cp"))
   }
 
-  @Test
-  fun `the converter runs on a capped serial heap and exits on running out`() {
+  test("the converter runs on a capped serial heap and exits on running out") {
     val command =
       AndroidSimulatorCommand.converterCommand(
         java = File("java"),
@@ -814,8 +761,7 @@ class LaunchCommandTest {
     assertTrue(AndroidSimulatorCommand.CONVERTER_HEAPS.size > 1, "a retry with a larger heap")
   }
 
-  @Test
-  fun `no home screen without --launcher`() {
+  test("no home screen without --launcher") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -838,8 +784,7 @@ class LaunchCommandTest {
     assertFalse(command.any { it.startsWith("-Dcomposeai.simulator.widgets") })
   }
 
-  @Test
-  fun `a network mode becomes a system property and java net is opened`() {
+  test("a network mode becomes a system property and java net is opened") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -866,8 +811,7 @@ class LaunchCommandTest {
     )
   }
 
-  @Test
-  fun `each simulator JVM gets the shared state and its own device's`() {
+  test("each simulator JVM gets the shared state and its own device's") {
     val state =
       """{"schema":"android-simulator-state/v1","battery":[{"level":50}],""" +
         """"devices":{"watch":{"battery":[{"level":20}]}}}"""
@@ -914,8 +858,7 @@ class LaunchCommandTest {
     assertTrue(""""level":20""" in lone, lone)
   }
 
-  @Test
-  fun `a Wear OS companion app becomes a system property, decided in the simulator when unset`() {
+  test("a Wear OS companion app becomes a system property, decided in the simulator when unset") {
     fun command(wearCompanion: String?) =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -944,8 +887,7 @@ class LaunchCommandTest {
     )
   }
 
-  @Test
-  fun `a Play services state becomes a system property, and installed is the default`() {
+  test("a Play services state becomes a system property, and installed is the default") {
     fun command(playServices: String?) =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -974,8 +916,7 @@ class LaunchCommandTest {
     )
   }
 
-  @Test
-  fun `Firebase emulator and project options become system properties`() {
+  test("Firebase emulator and project options become system properties") {
     val cmd =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -1002,8 +943,7 @@ class LaunchCommandTest {
     assertTrue("-Dcomposeai.simulator.firebase.live=true" in cmd)
   }
 
-  @Test
-  fun `disablePlugins option becomes system property and plugin flags skip positional`() {
+  test("disablePlugins option becomes system property and plugin flags skip positional") {
     val cmd =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -1032,8 +972,7 @@ class LaunchCommandTest {
     )
   }
 
-  @Test
-  fun `a wear launch passes the round watch display and its form factor`() {
+  test("a wear launch passes the round watch display and its form factor") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -1058,8 +997,7 @@ class LaunchCommandTest {
     assertFalse(command.any { it.startsWith("-Dcomposeai.simulator.launchActivity") })
   }
 
-  @Test
-  fun `a glimmer launch names the projected activity to start`() {
+  test("a glimmer launch names the projected activity to start") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -1083,8 +1021,7 @@ class LaunchCommandTest {
     assertTrue("-Dcomposeai.simulator.launchActivity=com.example.GlassesActivity" in command)
   }
 
-  @Test
-  fun `a simulator and robolectric from different releases are reported`() {
+  test("a simulator and robolectric from different releases are reported") {
     val sidecar = listOf(File("0109-robolectric-4.17.jar"), File("0126-shadows-framework-4.17.jar"))
     assertNull(
       AndroidSimulatorCommand.robolectricMismatch(listOf(File("simulator-4.17.jar")), sidecar),
@@ -1098,8 +1035,7 @@ class LaunchCommandTest {
     )
   }
 
-  @Test
-  fun `a watch face format launch runs the dwf runtime and passes the wff apk and package`() {
+  test("a watch face format launch runs the dwf runtime and passes the wff apk and package") {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -1137,8 +1073,7 @@ class LaunchCommandTest {
     )
   }
 
-  @Test
-  fun `a paired launch scopes --watchface and noLaunch to the watch so the phone still starts`() {
+  test("a paired launch scopes --watchface and noLaunch to the watch so the phone still starts") {
     val phone = LaunchTopology.App("phone", File("phone.apk"))
     val watch = LaunchTopology.App("watch", File("watch.apk"))
     val topology = listOf(phone, watch)
@@ -1191,8 +1126,7 @@ class LaunchCommandTest {
     assertEquals("wear", watchOptions.network)
   }
 
-  @Test
-  fun `a paired watch picks its network as Wear OS does, given what the phone has`() {
+  test("a paired watch picks its network as Wear OS does, given what the phone has") {
     assertEquals("wear", SimulatorJvm.pairedWatchNetwork(null))
     assertEquals("wear", SimulatorJvm.pairedWatchNetwork("cellular"))
     assertEquals("wear,airplane", SimulatorJvm.pairedWatchNetwork("wifi,airplane"))
@@ -1203,8 +1137,7 @@ class LaunchCommandTest {
     assertEquals("wear,no-wifi", SimulatorJvm.pairedWatchNetwork("captive"))
   }
 
-  @Test
-  fun `the home app is the first device's, not the paired watch's`() {
+  test("the home app is the first device's, not the paired watch's") {
     val phone = LaunchTopology.App("phone", File("notes.apk"))
     val home = LaunchTopology.App("phone", File("launcher.apk"))
     val watch = LaunchTopology.App("watch", File("watch.apk"))
@@ -1241,8 +1174,7 @@ class LaunchCommandTest {
     assertNull(optionsOf(watch).properties[AndroidSimulatorCommand.HOME_PROPERTY])
   }
 
-  @Test
-  fun `secondary devices in a multi-app topology get their own form factor and qualifiers`() {
+  test("secondary devices in a multi-app topology get their own form factor and qualifiers") {
     val phone = LaunchTopology.App("phone", File("app.apk"), named = true)
     val tv = LaunchTopology.App("livingroom", File("tv.apk"), named = true)
     val glasses = LaunchTopology.App("glasses", File("glasses.apk"), named = true)
@@ -1308,8 +1240,9 @@ class LaunchCommandTest {
     assertEquals(ApkFormFactor.QUEST.qualifiers, questOpts.qualifiers)
   }
 
-  @Test
-  fun `default location option forwards composeai simulator location property and is allowed in state launch`() {
+  test(
+    "default location option forwards composeai simulator location property and is allowed in state launch",
+  ) {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
         java = File("java"),
@@ -1340,8 +1273,7 @@ class LaunchCommandTest {
     assertEquals(listOf("London"), flags["--location"])
   }
 
-  @Test
-  fun `cliVersion uses implementationVersion or falls back to dev and USAGE lists version flags`() {
+  test("cliVersion uses implementationVersion or falls back to dev and USAGE lists version flags") {
     assertEquals("1.2.0", AndroidSimulatorCommand.cliVersion("1.2.0"))
     assertEquals("dev", AndroidSimulatorCommand.cliVersion(null))
     assertEquals("dev", AndroidSimulatorCommand.cliVersion("  "))
@@ -1349,8 +1281,7 @@ class LaunchCommandTest {
     assertTrue("android-simulator" in AndroidSimulatorCommand.USAGE_SYNOPSIS)
   }
 
-  @Test
-  fun `api 37 lazy dex stays enabled with extra jar and skips duplicate apk arg`() {
+  test("api 37 lazy dex stays enabled with extra jar and skips duplicate apk arg") {
     val apk = File("app.apk")
     val extraJar = File("extra.jar")
     val command =
@@ -1397,4 +1328,57 @@ class LaunchCommandTest {
       )
     assertFalse("-Dcomposeai.simulator.dexTranslator=apksim" in eagerCommand)
   }
+}
+
+private fun fixture(block: (File) -> Unit) {
+  val root = Files.createTempDirectory("launch").toFile()
+  try {
+    block(root)
+  } finally {
+    root.deleteRecursively()
+  }
+}
+
+private fun File.child(name: String, text: String = name): File =
+  File(this, name).apply {
+    parentFile.mkdirs()
+    writeText(text)
+  }
+
+// -----------------------------------------------------------------------------------------------
+// The Android SDK
+private fun File.sdk(level: Int): File = also { child("platforms/android-$level/android.jar") }
+
+// -----------------------------------------------------------------------------------------------
+// SimulatorJava
+private fun jdk(root: File, name: String, version: String): File =
+  File(root, name).apply {
+    child("release", "IMPLEMENTOR=\"x\"\nJAVA_VERSION=\"$version\"\n")
+    child("bin/java", "#!/bin/sh")
+  }
+
+private fun writeElf64WithInterp(file: File, interpreter: String) {
+  val interpBytes = (interpreter + "\u0000").toByteArray(Charsets.UTF_8)
+  val phoff = 64
+  val phentsize = 56
+  val interpOffset = phoff + phentsize
+  val total = interpOffset + interpBytes.size
+  val buf = java.nio.ByteBuffer.allocate(total).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+  buf.put(0, 0x7f.toByte())
+  buf.put(1, 'E'.code.toByte())
+  buf.put(2, 'L'.code.toByte())
+  buf.put(3, 'F'.code.toByte())
+  buf.put(4, 2.toByte()) // ELF64
+  buf.put(5, 1.toByte()) // little-endian
+  buf.putLong(32, phoff.toLong())
+  buf.putShort(54, phentsize.toShort())
+  buf.putShort(56, 1.toShort())
+  // PT_INTERP program header
+  buf.putInt(phoff, 3)
+  buf.putLong(phoff + 8, interpOffset.toLong())
+  buf.putLong(phoff + 32, interpBytes.size.toLong())
+  buf.position(interpOffset)
+  buf.put(interpBytes)
+  file.parentFile.mkdirs()
+  file.writeBytes(buf.array())
 }

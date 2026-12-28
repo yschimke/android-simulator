@@ -1,11 +1,11 @@
 package ee.schimke.composeai.simulator.scenario
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -15,63 +15,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
-class StoreScreenshotsTest {
-
-  private fun solidPng(
-    width: Int,
-    height: Int,
-    color: Color,
-    type: Int = BufferedImage.TYPE_INT_ARGB,
-  ): BufferedImage =
-    BufferedImage(width, height, type).apply {
-      createGraphics().apply {
-        this.color = color
-        fillRect(0, 0, width, height)
-        dispose()
-      }
-    }
-
-  private class FakeStoreTransport(
-    private val screen: BufferedImage,
-    private val failOnCmd: String? = null,
-  ) : ScenarioRunner.Transport {
-    val sent = mutableListOf<JsonObject>()
-
-    override fun awaitReady(expectedDevices: Int, timeoutMs: Long) = Unit
-
-    override fun send(command: JsonObject, timeoutMs: Long): JsonObject {
-      sent += command
-      val cmd = (command["cmd"] as? JsonPrimitive)?.contentOrNull
-      if (failOnCmd != null && cmd == failOnCmd) {
-        return buildJsonObject {
-          put("ok", false)
-          put("error", "forced failure on $cmd")
-        }
-      }
-      if (cmd == "screenshot") {
-        val path = (command["path"] as JsonPrimitive).content
-        File(path).apply {
-          parentFile?.mkdirs()
-          ImageIO.write(screen, "png", this)
-        }
-        return buildJsonObject {
-          put("ok", true)
-          put("result", buildJsonObject { put("path", path) })
-        }
-      }
-      return buildJsonObject {
-        put("ok", true)
-        put("result", buildJsonObject {})
-      }
-    }
-
-    override fun events(): List<JsonObject> = emptyList()
-
-    override fun close() = Unit
-  }
-
-  @Test
-  fun outputPathsMatchFastlaneAndGppLayoutsForEveryDeviceClass() {
+val StoreScreenshotsTest by testSuite {
+  test("output paths match fastlane and gpp layouts for every device class") {
     val root = File("/tmp/store-root")
     assertEquals(StoreLayout.GPP, StoreLayout.parse("agpp"))
     assertEquals(StoreLayout.GPP, StoreLayout.parse("gpp"))
@@ -184,8 +129,7 @@ class StoreScreenshotsTest {
     )
   }
 
-  @Test
-  fun wearScreenshotUsesCircularCropOnSolidBlackOpaqueBackground() {
+  test("wear screenshot uses circular crop on solid black opaque background") {
     val rootDir = createTempDirectory("wear-store").toFile()
     try {
       // Bright blue ARGB watch render: corners must become pure #000000 black and alpha stripped.
@@ -231,8 +175,7 @@ class StoreScreenshotsTest {
     }
   }
 
-  @Test
-  fun validationCatchesAlphaChannelWearCornersNonSquareAndMaxCount() {
+  test("validation catches alpha channel wear corners non square and max count") {
     val rootDir = createTempDirectory("store-validate").toFile()
     try {
       // 1. Alpha-channel PNG is rejected
@@ -278,8 +221,7 @@ class StoreScreenshotsTest {
     }
   }
 
-  @Test
-  fun cleanPrunesStaleScreenshotsOnlyWhenScenarioPasses() {
+  test("clean prunes stale screenshots only when scenario passes") {
     val rootDir = createTempDirectory("store-clean").toFile()
     try {
       val stale = File(rootDir, "play/listings/en-US/graphics/wear-screenshots/99_stale.png")
@@ -339,8 +281,7 @@ class StoreScreenshotsTest {
     }
   }
 
-  @Test
-  fun threeStoreShotsAcrossFourLocalesProduceTwelveFramedFastlaneImages() {
+  test("three store shots across four locales produce twelve framed fastlane images") {
     val rootDir = createTempDirectory("store-matrix").toFile()
     try {
       val yaml =
@@ -421,3 +362,56 @@ class StoreScreenshotsTest {
     }
   }
 }
+
+private class FakeStoreTransport(
+  private val screen: BufferedImage,
+  private val failOnCmd: String? = null,
+) : ScenarioRunner.Transport {
+  val sent = mutableListOf<JsonObject>()
+
+  override fun awaitReady(expectedDevices: Int, timeoutMs: Long) = Unit
+
+  override fun send(command: JsonObject, timeoutMs: Long): JsonObject {
+    sent += command
+    val cmd = (command["cmd"] as? JsonPrimitive)?.contentOrNull
+    if (failOnCmd != null && cmd == failOnCmd) {
+      return buildJsonObject {
+        put("ok", false)
+        put("error", "forced failure on $cmd")
+      }
+    }
+    if (cmd == "screenshot") {
+      val path = (command["path"] as JsonPrimitive).content
+      File(path).apply {
+        parentFile?.mkdirs()
+        ImageIO.write(screen, "png", this)
+      }
+      return buildJsonObject {
+        put("ok", true)
+        put("result", buildJsonObject { put("path", path) })
+      }
+    }
+    return buildJsonObject {
+      put("ok", true)
+      put("result", buildJsonObject {})
+    }
+  }
+
+  override fun events(): List<JsonObject> = emptyList()
+
+  override fun close() = Unit
+}
+
+private fun solidPng(
+  width: Int,
+  height: Int,
+  color: Color,
+  type: Int = BufferedImage.TYPE_INT_ARGB,
+): BufferedImage =
+  BufferedImage(width, height, type).apply {
+    createGraphics().apply {
+      this.color = color
+      fillRect(0, 0, width, height)
+      dispose()
+    }
+  }

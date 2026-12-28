@@ -34,6 +34,12 @@ internal class AgloseInstall(
       "there is no apksim build for ${platform ?: "this machine"} (only for " +
         "${builds.keys.joinToString()}); name one with ${AgloseBridge.LAUNCHER_ENV}"
 
+  /** Whether [launcher] would have to download the build first. */
+  fun missing(): Boolean {
+    val build = builds[platform] ?: return false
+    return !File(File(root, build.name), "apksim").canExecute()
+  }
+
   /** The pinned build's launcher script, downloading the build when it is not here yet. */
   fun launcher(): File {
     unavailable()?.let { error(it) }
@@ -73,23 +79,32 @@ internal class AgloseInstall(
 
   companion object {
     private const val RELEASES = "https://github.com/yschimke/apksim/releases/download"
-    private const val VERSION = "2026.12.25"
+    private const val VERSION = "2026.12.28.3"
     private const val TAG = "linux-$VERSION"
 
-    /** From the release's `SHA256SUMS`. The client pinned in the version catalog drives these. */
+    /**
+     * From the release's `SHA256SUMS`, and the Mac build's own `.sha256` beside it. The client
+     * pinned in the version catalog drives these.
+     */
     val BUILDS: Map<String, Build> =
       mapOf(
         "linux-x86_64" to
           Build(
             "apksim-fork-$VERSION-linux-x64",
-            "d94aab1e5f356135b1d7885cce862f0ca0ed861ebced05c5c5475db296cf4f7f",
-            megabytes = 426,
+            "2ea80b956fe40ac04c83a7a5a922f45af95c166fb01b9d09165a5a7c9c62ab1a",
+            megabytes = 427,
           ),
         "linux-arm64" to
           Build(
             "apksim-fork-$VERSION-linux-arm64",
-            "6ac44e55dc2a34fd789e296d97bfd63d07039a27bac7c07ae14d262b689f189a",
-            megabytes = 423,
+            "fd9433dde3add2490457c6ce161a11d06ce38aed1e09bf79d542cd87639049d1",
+            megabytes = 424,
+          ),
+        "macos-arm64" to
+          Build(
+            "apksim-fork-$VERSION-macos-arm64",
+            "7ab77c369360ff66f4c99b0ab1eda76123bc5628eac6983506013b3e38cee0aa",
+            megabytes = 348,
           ),
       )
   }

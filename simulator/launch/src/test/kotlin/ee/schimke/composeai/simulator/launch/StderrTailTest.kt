@@ -1,18 +1,16 @@
 package ee.schimke.composeai.simulator.launch
 
-import kotlin.test.Test
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertEquals
 
-class StderrTailTest {
-  @Test
-  fun aShortOutputIsKeptAsItIs() {
+val StderrTailTest by testSuite {
+  test("a short output is kept as it is") {
     val tail = StderrTail(lines = 3)
     listOf("a", "b").forEach(tail::add)
     assertEquals(listOf("a", "b"), tail.lines())
   }
 
-  @Test
-  fun theExceptionALongTracePushedOutIsKeptAheadOfTheTail() {
+  test("the exception a long trace pushed out is kept ahead of the tail") {
     val tail = StderrTail(lines = 3)
     tail.add("java.lang.IllegalStateException: boom")
     repeat(10) { tail.add("\tat f$it(F.kt)") }
@@ -29,8 +27,7 @@ class StderrTailTest {
     )
   }
 
-  @Test
-  fun causesKeepTheirOrderAndOnlyTheNewestHeadlinesStay() {
+  test("causes keep their order and only the newest headlines stay") {
     val tail = StderrTail(lines = 2, headlines = 3)
     tail.add("started")
     tail.add("E1: first")
@@ -52,8 +49,7 @@ class StderrTailTest {
     )
   }
 
-  @Test
-  fun framesAreIndentedStackLinesOnly() {
+  test("frames are indented stack lines only") {
     assertEquals(true, StderrTail.isFrame("\tat x.y(Z.java:1)"))
     assertEquals(true, StderrTail.isFrame("\t... 6 more"))
     assertEquals(false, StderrTail.isFrame("at the start"))

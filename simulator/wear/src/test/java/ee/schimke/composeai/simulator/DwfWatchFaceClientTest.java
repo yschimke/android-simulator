@@ -605,7 +605,7 @@ public class DwfWatchFaceClientTest {
     FakeLimits.MAX_DECOMPRESSED_SIZE = 33_554_432;
     FakeLimits.ENABLE_IMAGE_URLS = false;
     FakeLimits.ENABLE_IMAGE_FILES = false;
-    DwfWatchFaceClient.configureRemoteCoreLimits(FakeLimits.class);
+    RemoteCoreLimits.raise(FakeLimits.class);
     assertEquals(200_000, FakeLimits.MAX_OP_COUNT);
     assertEquals(256 * 1024 * 1024, FakeLimits.MAX_BITMAP_MEMORY);
     assertEquals(128 * 1024 * 1024, FakeLimits.MAX_DECOMPRESSED_SIZE);
@@ -748,6 +748,65 @@ public class DwfWatchFaceClientTest {
     assertEquals(1, inline1x1.getHeight());
     assertEquals(64, urlExplicit.getWidth());
     assertEquals(64, urlExplicit.getHeight());
+  }
+
+  public static final class InlineBitmap {
+    public int mImageId;
+    short mEncoding;
+
+    InlineBitmap(int id, int encoding) {
+      mImageId = id;
+      mEncoding = (short) encoding;
+    }
+
+    public short getEncoding() {
+      return mEncoding;
+    }
+  }
+
+  public static final class DrawToBitmap {
+    private final int id;
+
+    DrawToBitmap(int id) {
+      this.id = id;
+    }
+
+    public int getBitmapId() {
+      return id;
+    }
+  }
+
+  public static final class Layout {
+    public List<Object> getList() {
+      return List.of(new DrawToBitmap(42), new DrawToBitmap(44), new DrawToBitmap(0));
+    }
+  }
+
+  public static final class DrawingDocument {
+    final InlineBitmap[] bitmaps = {
+      new InlineBitmap(42, 0), new InlineBitmap(43, 0), new InlineBitmap(44, 4)
+    };
+
+    public DrawingDocument getDocument() {
+      return this;
+    }
+
+    public List<Object> getOperations() {
+      return List.of(new Layout());
+    }
+
+    public InlineBitmap[] getBitmapDataSet() {
+      return bitmaps;
+    }
+  }
+
+  @Test
+  public void declaresOnlyTheInlineBitmapsThatAreDrawnIntoAsEmpty() {
+    DrawingDocument document = new DrawingDocument();
+    assertEquals(1, SimulatorBitmapLoader.emptyDrawTargets(document));
+    assertEquals(3, document.bitmaps[0].mEncoding);
+    assertEquals(0, document.bitmaps[1].mEncoding);
+    assertEquals(4, document.bitmaps[2].mEncoding);
   }
 
   @Test

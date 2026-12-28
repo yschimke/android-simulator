@@ -144,7 +144,7 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     this.tiles =
         new TileHost(
             app,
-            navigator,
+            new SimulatorRendererHost(app, navigator),
             systemData,
             this::tileRendered,
             new WidgetClient.Listener() {

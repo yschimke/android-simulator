@@ -1,10 +1,9 @@
 package ee.schimke.composeai.simulator.launch
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import kotlin.test.AfterTest
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -15,113 +14,235 @@ import kotlin.test.assertTrue
  * converter leaves is taken only as regular files, and nothing it planted is written or deleted
  * through.
  */
-class ApkConversionCacheTest {
+val ApkConversionCacheTest by testSuite {
+  testFixture { ApkConversionCacheFixture() } closeWith
+    {
+      cleanUp()
+    } asContextForEach
+    {
+      test("a converter writes a scratch directory, and the entry gets copies of regular files") {
+        var given: File? = null
+        val entry =
+          cache.ensure(apk, "stamp") { out, _ ->
+            given = out
+            out.writeText("classes")
+            ApkConversionCache.indexOf(out).writeText("index")
+            // Planted beside its output: neither is the entry's, and neither is followed.
+            link(File(out.parentFile, "conversion.json"), canary)
+            link(File(out.parentFile, "escape"), outside)
+            """{"ok":true}"""
+          }
+        assertTrue(given!!.parentFile != entry.classesJar.parentFile, "not the entry directory")
+        assertFalse(given!!.parentFile.exists(), "the scratch directory is gone")
+        assertEquals("classes", entry.classesJar.readText())
+        assertTrue(Files.isRegularFile(entry.classesJar.toPath(), LinkOption.NOFOLLOW_LINKS))
+        assertEquals("index", ApkConversionCache.indexOf(entry.classesJar).readText())
+        assertEquals("""{"ok":true}""", entry.summary)
+        assertEquals("keep", canary.readText(), "the summary was not written through a link")
+        assertTrue(outside.isDirectory && canary.isFile, "nothing outside was deleted")
+      }
 
-  private val root = Files.createTempDirectory("conversion-cache").toFile()
-  private val cache = ApkConversionCache(File(root, "cache"))
-  private val apk = File(root, "app.apk").apply { writeText("not really an apk") }
+      test("has answers whether ensure would convert") {
+        assertFalse(cache.has(apk, "stamp"))
+        cache.ensure(apk, "stamp") { out, _ ->
+          out.writeText("classes")
+          "{}"
+        }
+        assertTrue(cache.has(apk, "stamp"))
+        assertFalse(cache.has(apk, "another-converter"), "a newer converter converts again")
+      }
+
+      test("classes that are a link are refused, and the target is untouched") {
+        assertFailsWith<IllegalStateException> {
+          cache.ensure(apk, "stamp") { out, _ ->
+            link(out, canary)
+            "{}"
+          }
+        }
+        assertEquals("keep", canary.readText())
+        assertFalse(File(root, "cache").walkTopDown().any { it.name == "classes.jar" })
+      }
+
+      test("an index that is a link is not copied in") {
+        val entry =
+          cache.ensure(apk, "stamp") { out, _ ->
+            out.writeText("classes")
+            link(ApkConversionCache.indexOf(out), canary)
+            "{}"
+          }
+        assertFalse(ApkConversionCache.indexOf(entry.classesJar).exists())
+        assertEquals("keep", canary.readText())
+      }
+
+      test(
+        "a rebuild hands the hook the new entry and the previous build, and what it keeps stays",
+      ) {
+        cache.ensure(apk, "stamp") { out, _ ->
+          out.writeText("v1")
+          // A build is reused for its classes only with the index the converter writes beside them.
+          ApkConversionCache.indexOf(out).writeText("index")
+          "{}"
+        }
+        apk.writeText("a rebuilt apk")
+        var seen: Pair<File, File?>? = null
+        val entry =
+          cache.ensure(
+            apk,
+            "stamp",
+            converted = { entryDir, previous ->
+              seen = entryDir to previous
+              // As the CLI keeps the previous build's relocation inputs.
+              previous?.let { it.copyTo(File(entryDir, "previous-classes.jar")) }
+            },
+          ) { out, previous ->
+            assertEquals("v1", previous?.readText(), "the previous build is there to reuse")
+            out.writeText("v2")
+            "{}"
+          }
+        assertEquals(
+          entry.classesJar.parentFile,
+          seen!!.first,
+          "the entry, not the scratch directory",
+        )
+        assertEquals("v2", entry.classesJar.readText())
+        assertEquals("v1", File(entry.classesJar.parentFile, "previous-classes.jar").readText())
+      }
+
+      test("a release that renames the jars but keeps the converter keeps the stamp") {
+        val platform = File(File(root, "android-36").apply { mkdirs() }, "android.jar")
+        platform.writeText("platform")
+        val converter = "${ApkConversionCache.CONVERTER_CLASSES}.class" to "converter"
+        fun stamp(version: String, rest: String, converterBytes: String = converter.second) =
+          ApkConversionCache.converterStamp(
+            listOf(
+              jar(
+                version,
+                "simulator-core-$version.jar",
+                converter.first to converterBytes,
+                "ee/schimke/composeai/simulator/Other.class" to rest,
+              ),
+              jar(version, "dex-tools-2.4.39.jar", "d2j.class" to "dex2jar"),
+            ),
+            platform,
+          )
+
+        val before = stamp("0.44.0", rest = "simulator 0.44")
+        // The rest of the simulator changed, and every jar's name with it: no conversion is stale.
+        assertEquals(before, stamp("0.45.0", rest = "simulator 0.45"))
+        // The converter changed: every conversion is.
+        assertTrue(
+          before != stamp("0.46.0", rest = "simulator 0.46", converterBytes = "converter 2"),
+        )
+      }
+
+      test("a jar's version is not part of its name in the stamp") {
+        assertEquals(
+          "simulator-core.jar",
+          ApkConversionCache.unversioned("simulator-core-0.45.0.jar"),
+        )
+        assertEquals("dex-tools.jar", ApkConversionCache.unversioned("dex-tools-2.4.39.jar"))
+        assertEquals(
+          "simulator-wear.jar",
+          ApkConversionCache.unversioned("simulator-wear-0.46.0-SNAPSHOT.jar"),
+        )
+        assertEquals("simulator-wear.jar", ApkConversionCache.unversioned("simulator-wear.jar"))
+        assertEquals(
+          "simulator-wear-complications.jar",
+          ApkConversionCache.unversioned("simulator-wear-complications.jar"),
+        )
+      }
+
+      test("with a version file the stamp follows the version, not the converter's bytes") {
+        val platform = File(File(root, "android-36").apply { mkdirs() }, "android.jar")
+        platform.writeText("platform")
+        val stub = "com/google/android/wearable/A.class"
+        var n = 0
+        fun stamp(
+          version: String,
+          converterBytes: String,
+          wearClasses: List<Pair<String, ByteArray>> = listOf(stub to classBytes<ShapeOne>()),
+        ): String {
+          val dir = "v${n++}"
+          return ApkConversionCache.converterStamp(
+            listOf(
+              jar(
+                dir,
+                "simulator-core-0.$n.0.jar",
+                "${ApkConversionCache.CONVERTER_CLASSES}.class" to converterBytes,
+                ApkConversionCache.CONVERTER_VERSION to "# comment\nversion=$version\nsource=abc\n",
+              ),
+              binaryJar(dir, "simulator-wear-0.$n.0.jar", wearClasses),
+            ),
+            platform,
+          )
+        }
+
+        val before = stamp("1", "converter")
+        // A refactor that keeps the output: the version stays, and so does every cache entry.
+        assertEquals(before, stamp("1", "converter, refactored"))
+        // A shared-library stub's code changed, not its shape: nothing the converter reads did.
+        assertEquals(
+          before,
+          stamp("1", "converter", listOf(stub to classBytes<ShapeOneOtherCode>())),
+        )
+        // Its methods or supertypes changed: frames and method resolution read them.
+        assertTrue(before != stamp("1", "converter", listOf(stub to classBytes<ShapeTwo>())))
+        // A bumped version reconverts.
+        assertTrue(before != stamp("2", "converter"))
+        // A new shared-library class: the converter now drops it from an APK.
+        assertTrue(
+          before !=
+            stamp(
+              "1",
+              "converter",
+              listOf(
+                stub to classBytes<ShapeOne>(),
+                "com/google/wear/B.class" to classBytes<ShapeOne>(),
+              ),
+            ),
+        )
+      }
+
+      test("a class's shape is its supertypes and instance methods") {
+        val one = ApkConversionCache.classShape(classBytes<ShapeOne>())!!
+        assertEquals(one, ApkConversionCache.classShape(classBytes<ShapeOneOtherCode>()))
+        assertTrue("super=java/lang/Object" in one, one)
+        assertTrue("value()I" in one, one)
+        val two = ApkConversionCache.classShape(classBytes<ShapeTwo>())!!
+        assertTrue("interfaces=java/lang/Runnable" in two, two)
+        assertTrue("run()V" in two, two)
+        assertEquals(null, ApkConversionCache.classShape("not a class".toByteArray()))
+      }
+
+      test("a version file's version is its version line") {
+        assertEquals("3", ApkConversionCache.versionOf("# about\nversion=3\nsource=abc\n"))
+        assertEquals("3", ApkConversionCache.versionOf("  version = 3 \n"))
+      }
+    }
+}
+
+private class ApkConversionCacheFixture {
+  val root = Files.createTempDirectory("conversion-cache").toFile()
+
+  val cache = ApkConversionCache(File(root, "cache"))
+
+  val apk = File(root, "app.apk").apply { writeText("not really an apk") }
+
   /** A host file the converter would like overwritten, and a directory it would like emptied. */
-  private val outside = File(root, "outside").apply { mkdirs() }
-  private val canary = File(outside, "settings.json").apply { writeText("keep") }
+  val outside = File(root, "outside").apply { mkdirs() }
 
-  @AfterTest
+  val canary = File(outside, "settings.json").apply { writeText("keep") }
+
   fun cleanUp() {
     root.deleteRecursively()
   }
 
-  private fun link(at: File, to: File) {
+  fun link(at: File, to: File) {
     Files.createSymbolicLink(at.toPath(), to.toPath())
   }
 
-  @Test
-  fun `a converter writes a scratch directory, and the entry gets copies of regular files`() {
-    var given: File? = null
-    val entry =
-      cache.ensure(apk, "stamp") { out, _ ->
-        given = out
-        out.writeText("classes")
-        ApkConversionCache.indexOf(out).writeText("index")
-        // Planted beside its output: neither is the entry's, and neither is followed.
-        link(File(out.parentFile, "conversion.json"), canary)
-        link(File(out.parentFile, "escape"), outside)
-        """{"ok":true}"""
-      }
-    assertTrue(given!!.parentFile != entry.classesJar.parentFile, "not the entry directory")
-    assertFalse(given!!.parentFile.exists(), "the scratch directory is gone")
-    assertEquals("classes", entry.classesJar.readText())
-    assertTrue(Files.isRegularFile(entry.classesJar.toPath(), LinkOption.NOFOLLOW_LINKS))
-    assertEquals("index", ApkConversionCache.indexOf(entry.classesJar).readText())
-    assertEquals("""{"ok":true}""", entry.summary)
-    assertEquals("keep", canary.readText(), "the summary was not written through a link")
-    assertTrue(outside.isDirectory && canary.isFile, "nothing outside was deleted")
-  }
-
-  @Test
-  fun `has answers whether ensure would convert`() {
-    assertFalse(cache.has(apk, "stamp"))
-    cache.ensure(apk, "stamp") { out, _ ->
-      out.writeText("classes")
-      "{}"
-    }
-    assertTrue(cache.has(apk, "stamp"))
-    assertFalse(cache.has(apk, "another-converter"), "a newer converter converts again")
-  }
-
-  @Test
-  fun `classes that are a link are refused, and the target is untouched`() {
-    assertFailsWith<IllegalStateException> {
-      cache.ensure(apk, "stamp") { out, _ ->
-        link(out, canary)
-        "{}"
-      }
-    }
-    assertEquals("keep", canary.readText())
-    assertFalse(File(root, "cache").walkTopDown().any { it.name == "classes.jar" })
-  }
-
-  @Test
-  fun `an index that is a link is not copied in`() {
-    val entry =
-      cache.ensure(apk, "stamp") { out, _ ->
-        out.writeText("classes")
-        link(ApkConversionCache.indexOf(out), canary)
-        "{}"
-      }
-    assertFalse(ApkConversionCache.indexOf(entry.classesJar).exists())
-    assertEquals("keep", canary.readText())
-  }
-
-  @Test
-  fun `a rebuild hands the hook the new entry and the previous build, and what it keeps stays`() {
-    cache.ensure(apk, "stamp") { out, _ ->
-      out.writeText("v1")
-      // A build is reused for its classes only with the index the converter writes beside them.
-      ApkConversionCache.indexOf(out).writeText("index")
-      "{}"
-    }
-    apk.writeText("a rebuilt apk")
-    var seen: Pair<File, File?>? = null
-    val entry =
-      cache.ensure(
-        apk,
-        "stamp",
-        converted = { entryDir, previous ->
-          seen = entryDir to previous
-          // As the CLI keeps the previous build's relocation inputs.
-          previous?.let { it.copyTo(File(entryDir, "previous-classes.jar")) }
-        },
-      ) { out, previous ->
-        assertEquals("v1", previous?.readText(), "the previous build is there to reuse")
-        out.writeText("v2")
-        "{}"
-      }
-    assertEquals(entry.classesJar.parentFile, seen!!.first, "the entry, not the scratch directory")
-    assertEquals("v2", entry.classesJar.readText())
-    assertEquals("v1", File(entry.classesJar.parentFile, "previous-classes.jar").readText())
-  }
-
   /** A jar of [entries] (name to bytes) at [name], in its own directory. */
-  private fun jar(dir: String, name: String, vararg entries: Pair<String, String>): File =
+  fun jar(dir: String, name: String, vararg entries: Pair<String, String>): File =
     File(File(root, dir).apply { mkdirs() }, name).also { file ->
       java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
         for ((entry, bytes) in entries) {
@@ -133,112 +254,10 @@ class ApkConversionCacheTest {
       }
     }
 
-  @Test
-  fun `a release that renames the jars but keeps the converter keeps the stamp`() {
-    val platform = File(File(root, "android-36").apply { mkdirs() }, "android.jar")
-    platform.writeText("platform")
-    val converter = "${ApkConversionCache.CONVERTER_CLASSES}.class" to "converter"
-    fun stamp(version: String, rest: String, converterBytes: String = converter.second) =
-      ApkConversionCache.converterStamp(
-        listOf(
-          jar(
-            version,
-            "simulator-core-$version.jar",
-            converter.first to converterBytes,
-            "ee/schimke/composeai/simulator/Other.class" to rest,
-          ),
-          jar(version, "dex-tools-2.4.39.jar", "d2j.class" to "dex2jar"),
-        ),
-        platform,
-      )
-
-    val before = stamp("0.44.0", rest = "simulator 0.44")
-    // The rest of the simulator changed, and every jar's name with it: no conversion is stale.
-    assertEquals(before, stamp("0.45.0", rest = "simulator 0.45"))
-    // The converter changed: every conversion is.
-    assertTrue(before != stamp("0.46.0", rest = "simulator 0.46", converterBytes = "converter 2"))
-  }
-
-  @Test
-  fun `a jar's version is not part of its name in the stamp`() {
-    assertEquals("simulator-core.jar", ApkConversionCache.unversioned("simulator-core-0.45.0.jar"))
-    assertEquals("dex-tools.jar", ApkConversionCache.unversioned("dex-tools-2.4.39.jar"))
-    assertEquals(
-      "simulator-wear.jar",
-      ApkConversionCache.unversioned("simulator-wear-0.46.0-SNAPSHOT.jar"),
-    )
-    assertEquals("simulator-wear.jar", ApkConversionCache.unversioned("simulator-wear.jar"))
-    assertEquals(
-      "simulator-wear-complications.jar",
-      ApkConversionCache.unversioned("simulator-wear-complications.jar"),
-    )
-  }
-
-  @Test
-  fun `with a version file the stamp follows the version, not the converter's bytes`() {
-    val platform = File(File(root, "android-36").apply { mkdirs() }, "android.jar")
-    platform.writeText("platform")
-    val stub = "com/google/android/wearable/A.class"
-    var n = 0
-    fun stamp(
-      version: String,
-      converterBytes: String,
-      wearClasses: List<Pair<String, ByteArray>> = listOf(stub to classBytes<ShapeOne>()),
-    ): String {
-      val dir = "v${n++}"
-      return ApkConversionCache.converterStamp(
-        listOf(
-          jar(
-            dir,
-            "simulator-core-0.$n.0.jar",
-            "${ApkConversionCache.CONVERTER_CLASSES}.class" to converterBytes,
-            ApkConversionCache.CONVERTER_VERSION to "# comment\nversion=$version\nsource=abc\n",
-          ),
-          binaryJar(dir, "simulator-wear-0.$n.0.jar", wearClasses),
-        ),
-        platform,
-      )
-    }
-
-    val before = stamp("1", "converter")
-    // A refactor that keeps the output: the version stays, and so does every cache entry.
-    assertEquals(before, stamp("1", "converter, refactored"))
-    // A shared-library stub's code changed, not its shape: nothing the converter reads did.
-    assertEquals(before, stamp("1", "converter", listOf(stub to classBytes<ShapeOneOtherCode>())))
-    // Its methods or supertypes changed: frames and method resolution read them.
-    assertTrue(before != stamp("1", "converter", listOf(stub to classBytes<ShapeTwo>())))
-    // A bumped version reconverts.
-    assertTrue(before != stamp("2", "converter"))
-    // A new shared-library class: the converter now drops it from an APK.
-    assertTrue(
-      before !=
-        stamp(
-          "1",
-          "converter",
-          listOf(
-            stub to classBytes<ShapeOne>(),
-            "com/google/wear/B.class" to classBytes<ShapeOne>(),
-          ),
-        ),
-    )
-  }
-
-  @Test
-  fun `a class's shape is its supertypes and instance methods`() {
-    val one = ApkConversionCache.classShape(classBytes<ShapeOne>())!!
-    assertEquals(one, ApkConversionCache.classShape(classBytes<ShapeOneOtherCode>()))
-    assertTrue("super=java/lang/Object" in one, one)
-    assertTrue("value()I" in one, one)
-    val two = ApkConversionCache.classShape(classBytes<ShapeTwo>())!!
-    assertTrue("interfaces=java/lang/Runnable" in two, two)
-    assertTrue("run()V" in two, two)
-    assertEquals(null, ApkConversionCache.classShape("not a class".toByteArray()))
-  }
-
-  private inline fun <reified T> classBytes(): ByteArray =
+  inline fun <reified T> classBytes(): ByteArray =
     T::class.java.getResourceAsStream("${T::class.java.simpleName}.class")!!.use { it.readBytes() }
 
-  private fun binaryJar(dir: String, name: String, entries: List<Pair<String, ByteArray>>): File =
+  fun binaryJar(dir: String, name: String, entries: List<Pair<String, ByteArray>>): File =
     File(File(root, dir).apply { mkdirs() }, name).also { file ->
       java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
         for ((entry, bytes) in entries) {
@@ -249,12 +268,6 @@ class ApkConversionCacheTest {
         }
       }
     }
-
-  @Test
-  fun `a version file's version is its version line`() {
-    assertEquals("3", ApkConversionCache.versionOf("# about\nversion=3\nsource=abc\n"))
-    assertEquals("3", ApkConversionCache.versionOf("  version = 3 \n"))
-  }
 }
 
 /** Shared-library stand-ins for the stamp tests: the same shape, other code, another shape. */

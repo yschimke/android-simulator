@@ -14,14 +14,15 @@ import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
 
 /**
- * An ordinary `android-simulator <apk>` launch run on aglose's apksim instead: `--backend aglose`
- * for one launch, [ENV] for all of them. [of] turns the launch's options into [AgloseBridge]'s.
+ * An ordinary `android-simulator <apk>` launch run on aglose's apksim: what a launch gets that
+ * names no backend on Linux or a Mac with an apksim build for the machine. [of] turns the launch's
+ * options into [AgloseBridge]'s.
  *
- * Asked for by the flag, an option apksim has no answer to is refused by name. With [ENV] such a
- * launch stays in this simulator and says why, so the variable can be left set.
+ * Asked for by the flag, an option apksim has no answer to is refused by name. Any other such
+ * launch, [ENV]'s included, runs in the Robolectric simulator and says why.
  */
 internal sealed interface AgloseLaunch {
-  /** This simulator runs it, as ever; [note] says why, when [ENV] asked for apksim. */
+  /** The Robolectric simulator runs it; [note] says why, when it could have been apksim. */
   data class Simulator(val note: String? = null) : AgloseLaunch
 
   /** [AgloseBridge] runs, with [bridgeArgs]. */
@@ -35,18 +36,32 @@ internal sealed interface AgloseLaunch {
     val projectedActivity: String? = null,
     /** It has a Car App Library service, for a car's host to show. */
     val carApp: Boolean = false,
+    /** It has an activity that a launcher starts, or is a home app. */
+    val starts: Boolean = true,
+    /** It has a tile, which a watch's own screens show. */
+    val tiles: Boolean = false,
   )
 
-  private class Unsupported(message: String) : Exception(message)
+  private open class Unsupported(message: String) : Exception(message)
+
+  /** A device with no app on it, which is no launch of apksim's to begin with. */
+  private class NoApp : Unsupported("it needs an APK")
 
   /** `--project` made no APK. */
   class NotBuilt(message: String) : Exception(message)
 
   companion object {
-    /** The backend of launches that name none: [BACKEND], or `robolectric`. */
+    /** The backend of launches that name none, [BACKEND] or `robolectric`, in place of ours. */
     const val ENV = "ANDROID_SIMULATOR_BACKEND"
     const val BACKEND = "aglose"
     private const val FLAG = "--backend"
+
+    /** A desktop app's launch is [AgloseDesktop]'s; one that it left alone is not for apksim. */
+    private const val DESKTOP = "--desktop"
+
+    /** Whether a launch that names no backend is apksim's here, given a build for the machine. */
+    fun isDefault(os: String = System.getProperty("os.name")): Boolean =
+      os.equals("Linux", true) || os.startsWith("Mac")
 
     fun of(
       args: List<String>,
@@ -58,6 +73,7 @@ internal sealed interface AgloseLaunch {
       isFormatFace: (File) -> Boolean = { it.isFile && ApkFormFactor.inspect(it).isWffWatchFace },
       faceRuntime: () -> File? = { DwfRuntimeCommand.resolveAuto(allowAdbPull = false) },
       watchScreens: () -> Boolean = { takes(env, "--launcher") },
+      homeScreen: () -> Boolean = { able(env, AgloseBridge::hasHomeScreen) },
       // `--dwf-runtime` went when the faces came: before, a face was bound and not drawn.
       watchFaces: () -> Boolean = {
         able(env) {
@@ -77,11 +93,20 @@ internal sealed interface AgloseLaunch {
       startsFromData: () -> Boolean = { takes(env, AgloseSnapshots.FROM) },
       severalApps: () -> Boolean = { able(env, AgloseBridge::takesSeveral) },
       build: (List<String>) -> File = ::built,
+      /** Has the build here, downloaded if need be; why not, when that fails. */
+      install: () -> String? = { install(env) },
+      /** Why its scenario cannot run on apksim, for a launch that did not ask for it by name. */
+      scenario: () -> String? = { null },
+      byDefault: () -> Boolean = { isDefault() },
     ): AgloseLaunch {
       // `<device>=<backend>` is one device's of a launch with several (LaunchTopology).
       val named = args.flagValuesAll(FLAG).filter { '=' !in it }
       val fromEnv = env(ENV)?.trim()?.ifEmpty { null }
-      val backend = named.lastOrNull() ?: fromEnv ?: LaunchTopology.ROBOLECTRIC
+      val backend =
+        named.lastOrNull()
+          ?: fromEnv
+          ?: if (byDefault() && DESKTOP !in args && unavailable() == null) BACKEND
+          else LaunchTopology.ROBOLECTRIC
       if (backend != BACKEND && backend != LaunchTopology.ROBOLECTRIC) {
         val source = if (named.isEmpty()) ENV else FLAG
         return Refused(
@@ -101,6 +126,7 @@ internal sealed interface AgloseLaunch {
             isFormatFace,
             faceRuntime,
             watchScreens,
+            homeScreen,
             watchFaces,
             traitsOf,
             glasses,
@@ -117,15 +143,26 @@ internal sealed interface AgloseLaunch {
             },
           )
         unavailable()?.let { throw Unsupported(it) }
+        if (named.isEmpty()) {
+          scenario()?.let { throw Unsupported(it) }
+          install()?.let { throw Unsupported(it) }
+        }
         Aglose(bridgeArgs)
       } catch (e: NotBuilt) {
         // Nor would the simulator have an APK to run.
         Refused(e.message!!)
       } catch (e: Unsupported) {
-        if (named.isNotEmpty()) Refused("$FLAG $BACKEND: ${e.message}")
-        else Simulator("$ENV=$BACKEND, but this launch stays in the simulator: ${e.message}")
+        if (named.isNotEmpty() || AgloseBridge.RELAUNCH in args) {
+          Refused("$FLAG $BACKEND: ${e.message}")
+        } else if (e is NoApp && fromEnv == null) Simulator()
+        else Simulator("runs on Robolectric, not apksim: ${e.message}")
       }
     }
+
+    fun install(env: (String) -> String?): String? =
+      if (env(AgloseBridge.LAUNCHER_ENV).isNullOrBlank()) {
+        runCatching { AgloseInstall().launcher() }.exceptionOrNull()?.let { it.message ?: "$it" }
+      } else null
 
     /**
      * Whether the build that a person names can do something. The one that [AgloseInstall]
@@ -143,6 +180,7 @@ internal sealed interface AgloseLaunch {
       isFormatFace: (File) -> Boolean,
       faceRuntime: () -> File?,
       watchScreens: () -> Boolean,
+      homeScreen: () -> Boolean,
       watchFaces: () -> Boolean,
       traitsOf: (File) -> Traits,
       glasses: () -> Boolean,
@@ -174,6 +212,7 @@ internal sealed interface AgloseLaunch {
       var launcher = false
       var face: String? = null
       var runtime: String? = null
+      var renderers = false
       var oneProcess = false
       var relaunch = false
       var from: String? = null
@@ -240,6 +279,12 @@ internal sealed interface AgloseLaunch {
           "--fingerprint" -> passed += listOf(AgloseBridge.BUILD, "FINGERPRINT=${value()}")
           "--model" -> passed += listOf(AgloseBridge.BUILD, "MODEL=${value()}")
           "--debug" -> debug = true
+          AgloseAudio.FLAG ->
+            value().let {
+              if (it !in AgloseAudio.MODES) throw Unsupported("$flag has no $it")
+              passed += listOf(flag, it)
+            }
+          AgloseAudio.RECORD -> passed += listOf(flag, File(value()).absolutePath)
           "--cutout" -> {
             if (!cutouts()) {
               throw Unsupported(
@@ -274,6 +319,7 @@ internal sealed interface AgloseLaunch {
           AgloseFindings.ENABLE,
           AgloseFindings.IGNORE -> passed += listOf(flag, value())
           AgloseBridge.STRICT,
+          AgloseBridge.WEAR_RENDERERS,
           AglosePrivacy.FLAG,
           AgloseLeaks.DETECT -> {
             if (!plugins()) {
@@ -282,6 +328,7 @@ internal sealed interface AgloseLaunch {
               )
             }
             passed += flag
+            if (flag == AgloseBridge.WEAR_RENDERERS) renderers = true
           }
           "--install" -> beside += File(value())
           "--apps" -> directory = File(value())
@@ -318,17 +365,26 @@ internal sealed interface AgloseLaunch {
           }
         }
       }
-      // A face in the Watch Face Format has no code: what runs is Google's runtime, showing it.
+      // A face in the Watch Face Format has no code: what runs is Google's runtime, showing it, or
+      // our
+      // plugin beside the face's own package.
       val formatFace =
         face?.let(::File)?.takeIf { it.extension.lowercase() == "apk" }
           // With a name too: it can only be this one face's.
           ?: apk?.takeIf(isFormatFace)
+      val builtin = formatFace != null && runtime?.lowercase() == "builtin"
       if (formatFace != null) {
         if (apk != null && apk != formatFace) {
-          throw Unsupported("apksim runs one app, and $formatFace needs Google's runtime as that")
+          throw Unsupported("apksim runs one app, and a face in the Watch Face Format is that")
         }
         face = formatFace.absolutePath
-        apk = runtime(runtime, faceRuntime)
+        if (builtin && !plugins()) {
+          throw Unsupported(
+            "this apksim build has no --dwf-runtime $runtime; name one with " +
+              AgloseBridge.LAUNCHER_ENV,
+          )
+        }
+        apk = if (builtin) formatFace.absoluteFile else runtime(runtime, faceRuntime)
         form = ApkFormFactor.WEAR
       } else if (runtime != null) {
         throw Unsupported("--dwf-runtime is for a face in the Watch Face Format")
@@ -336,8 +392,7 @@ internal sealed interface AgloseLaunch {
       if (AgloseReload.PROJECT !in project && (live || project.isNotEmpty())) {
         throw Unsupported("${project.firstOrNull() ?: AgloseReload.LIVE} needs --project <dir>")
       }
-      val file =
-        apk ?: if (project.isEmpty()) throw Unsupported("it needs an APK") else build(project)
+      val file = apk ?: if (project.isEmpty()) throw NoApp() else build(project)
       if (file.extension.lowercase() !in PACKAGES) throw Unsupported("$file is not an APK")
       directory?.let { dir ->
         val here = file.absoluteFile
@@ -378,9 +433,21 @@ internal sealed interface AgloseLaunch {
       if (beside.isNotEmpty() && (shape == ApkFormFactor.GLIMMER || shape == ApkFormFactor.CAR)) {
         throw Unsupported("apksim runs one app on a ${shape.id} device")
       }
-      val traits =
-        if (shape == null || shape == ApkFormFactor.PHONE || shape in SURFACES) traitsOf(file)
-        else Traits()
+      val traits = traitsOf(file)
+      // An app of tiles alone is found beside the watch face. One of complications alone is not:
+      // the
+      // simulator puts them on its face, apksim on none.
+      val nothingToStart =
+        !traits.starts &&
+          face == null &&
+          traits.projectedActivity == null &&
+          !(shape == ApkFormFactor.CAR && traits.carApp)
+      if (nothingToStart) {
+        if (!traits.tiles || !watchScreens() || beside.isNotEmpty()) {
+          throw Unsupported("the app has no activity to start")
+        }
+        launcher = true
+      }
       if (display.watch && shape != ApkFormFactor.WEAR) {
         throw Unsupported("apksim takes `round` and `watch` in --qualifiers only for a watch's app")
       }
@@ -399,8 +466,18 @@ internal sealed interface AgloseLaunch {
           ?: (device(shape, size)?.let { listOf("--device", it) }.orEmpty() +
             // A size alone is a phone's or a tablet's.
             KINDS[shape]?.takeIf { size != null }?.let { listOf(AgloseBridge.KIND, it) }.orEmpty())
-      if (launcher && shape != ApkFormFactor.WEAR) {
-        throw Unsupported("apksim has --launcher only on a watch")
+      if (
+        launcher && shape != null && shape != ApkFormFactor.WEAR && shape != ApkFormFactor.PHONE
+      ) {
+        throw Unsupported("apksim has --launcher only on a phone and a watch")
+      }
+      if (launcher && shape != ApkFormFactor.WEAR && !homeScreen()) {
+        throw Unsupported(
+          "this apksim build has no home screen on a phone; name one with ${AgloseBridge.LAUNCHER_ENV}",
+        )
+      }
+      if (renderers && shape != ApkFormFactor.WEAR) {
+        throw Unsupported("apksim has ${AgloseBridge.WEAR_RENDERERS} only on a watch")
       }
       if (launcher && !watchScreens()) {
         throw Unsupported(
@@ -427,7 +504,9 @@ internal sealed interface AgloseLaunch {
         display.appearance?.let { addAll(listOf("--appearance", it)) }
         fontScale?.let { addAll(listOf("--font-scale", it)) }
         if (launcher) add("--launcher")
+        if (nothingToStart) add(AgloseBridge.NO_ACTIVITY)
         face?.let { addAll(listOf("--watchface", it)) }
+        if (builtin) add(AgloseBridge.FACE_PLAYER)
         addAll(network)
         addAll(passed)
         val shaped = shape ?: ApkFormFactor.PHONE
@@ -443,7 +522,7 @@ internal sealed interface AgloseLaunch {
         if (traits.projectedActivity != null) {
           if (shape == ApkFormFactor.GLIMMER) {
             addAll(listOf("--activity", traits.projectedActivity))
-          } else if (shape != ApkFormFactor.XR && shape != ApkFormFactor.CAR) {
+          } else if (shape == null || shape == ApkFormFactor.PHONE) {
             if (glasses()) add(AgloseBridge.GLASSES)
           }
         }
@@ -549,11 +628,11 @@ internal sealed interface AgloseLaunch {
           found()
             ?: throw Unsupported(
               "a face in the Watch Face Format needs Google's runtime there: " +
-                "`android-simulator dwf-runtime pull --from-adb`, or --dwf-runtime <apk>",
+                "`android-simulator dwf-runtime pull --from-adb`, --dwf-runtime <apk>, or " +
+                "--dwf-runtime builtin for the simulator's own player",
             )
         "none",
-        "rc",
-        "builtin" -> throw Unsupported("apksim has no --dwf-runtime $asked")
+        "rc" -> throw Unsupported("apksim has no --dwf-runtime $asked")
         else ->
           File(asked).absoluteFile.also {
             if (!it.isFile) throw Unsupported("no such --dwf-runtime APK: $it")
@@ -606,9 +685,17 @@ internal sealed interface AgloseLaunch {
         signals.components.any {
           it.kind == "service" && ApkFormFactor.CAR_APP_SERVICE in it.actions
         },
+        starts = signals.components.any { c -> c.categories.any { it in STARTED } },
+        tiles = signals.components.any { TILE in it.actions },
       )
     }
       .getOrDefault(Traits())
+
+    private const val TILE = "androidx.wear.tiles.action.BIND_TILE_PROVIDER"
+
+    /** The categories of an activity apksim starts by itself. */
+    private val STARTED =
+      listOf("LAUNCHER", "LEANBACK_LAUNCHER", "HOME").map { "android.intent.category.$it" }
 
     /** The form factors that need a device of apksim's own, and its `--device` for each. */
     private val SURFACES =

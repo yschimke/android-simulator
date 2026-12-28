@@ -1,14 +1,13 @@
 package ee.schimke.composeai.cli.simulator
 
-import kotlin.test.Test
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-class CrawlCommandTest {
-  @Test
-  fun theSummaryLineSaysWhatWasFoundAndWhatItCost() {
+val CrawlCommandTest by testSuite {
+  test("the summary line says what was found and what it cost") {
     val summary = buildJsonObject {
       put("screens", 10)
       put("edgesToAnotherScreen", 37)
@@ -24,16 +23,14 @@ class CrawlCommandTest {
     )
   }
 
-  @Test
-  fun crawlsOwnOptionsAreNotLaunchOptionsAndTheUsageNamesEachOfThem() {
+  test("crawls own options are not launch options and the usage names each of them") {
     val args = listOf("--max-actions", "20", "app.apk", "--state", "pool.yaml", "--out=map")
     val rest = CheckCommand.withoutOptions(args, CrawlCommand.OWN_OPTIONS)
     assertEquals(listOf("app.apk", "--state", "pool.yaml"), rest)
     for (option in CrawlCommand.OWN_OPTIONS) assertTrue(option in CrawlCommand.USAGE, option)
   }
 
-  @Test
-  fun `the apksim backend keeps the bridge alive and takes only the bridge's launch options`() {
+  test("the apksim backend keeps the bridge alive and takes only the bridge's launch options") {
     assertEquals(
       listOf("--fresh", "--keep-alive", "--profile", "wear", "--window"),
       CrawlCommand.apksimArgs(listOf("--profile", "wear", "--window")),
@@ -46,14 +43,12 @@ class CrawlCommandTest {
     assertTrue("--backend" in CrawlCommand.OWN_OPTIONS)
   }
 
-  @Test
-  fun `a crawl given no backend leaves it to the launch`() {
+  test("a crawl given no backend leaves it to the launch") {
     assertEquals(emptyList(), CrawlCommand.backendArgs(null))
     assertEquals(listOf("--backend", "aglose"), CrawlCommand.backendArgs("aglose"))
   }
 
-  @Test
-  fun `the APK is found after a bridge transport option`() {
+  test("the APK is found after a bridge transport option") {
     assertEquals("app.apk", CrawlCommand.apkArgument(listOf("--transport", "cli", "app.apk")))
     assertEquals("app.apk", CrawlCommand.apkArgument(listOf("--profile", "wear", "app.apk")))
   }

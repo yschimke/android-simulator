@@ -1,0 +1,10 @@
+<WatchFace width="450" height="450" clipShape="CIRCLE">
+  <Metadata key="CLOCK_TYPE" value="DIGITAL" />
+  <Scene backgroundColor="#FF2962FF">
+    <PartDraw x="200" y="200" width="50" height="50">
+      <Ellipse x="0" y="0" width="50" height="50">
+        <Fill color="#FFFFFFFF" />
+      </Ellipse>
+    </PartDraw>
+  </Scene>
+</WatchFace>

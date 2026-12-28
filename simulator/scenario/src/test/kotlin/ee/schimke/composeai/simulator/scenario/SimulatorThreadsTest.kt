@@ -1,9 +1,9 @@
 package ee.schimke.composeai.simulator.scenario
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -17,10 +17,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-class SimulatorThreadsTest {
-
-  @Test
-  fun aJvmsThreadsAreDumpedWithWhereEachIsStuck() {
+val SimulatorThreadsTest by testSuite {
+  test("a jvms threads are dumped with where each is stuck") {
     val dir = Files.createTempDirectory("threads").toFile()
     // A JVM whose main thread waits in a method of its own, as a hung simulator's would.
     File(dir, "Stuck.java")
@@ -52,15 +50,13 @@ class SimulatorThreadsTest {
     }
   }
 
-  @Test
-  fun noJvmNoFile() {
+  test("no jvm no file") {
     val file = File(Files.createTempDirectory("threads").toFile(), "threads.txt")
     assertFalse(SimulatorThreads.dump(file, emptyList()))
     assertFalse(file.exists())
   }
 
-  @Test
-  fun theFirstFailedStepAloneDumpsTheThreadsAndTheReportNamesTheFile() {
+  test("the first failed step alone dumps the threads and the report names the file") {
     val reportDir = Files.createTempDirectory("scenario").toFile()
     val dumps = mutableListOf<File>()
     val report =
@@ -100,23 +96,23 @@ class SimulatorThreadsTest {
       reportDir.deleteRecursively()
     }
   }
+}
 
-  /** A simulator whose `hang` never answers in time; everything else succeeds. */
-  private class HangingTransport : ScenarioRunner.Transport {
-    override fun awaitReady(expectedDevices: Int, timeoutMs: Long) {}
+/** A simulator whose `hang` never answers in time; everything else succeeds. */
+private class HangingTransport : ScenarioRunner.Transport {
+  override fun awaitReady(expectedDevices: Int, timeoutMs: Long) {}
 
-    override fun send(command: JsonObject, timeoutMs: Long): JsonObject =
-      when ((command["cmd"] as? JsonPrimitive)?.contentOrNull) {
-        "hang" -> throw IllegalStateException("timed out waiting for reply to $command")
-        else ->
-          buildJsonObject {
-            put("ok", true)
-            put("result", buildJsonObject {})
-          }
-      }
+  override fun send(command: JsonObject, timeoutMs: Long): JsonObject =
+    when ((command["cmd"] as? JsonPrimitive)?.contentOrNull) {
+      "hang" -> throw IllegalStateException("timed out waiting for reply to $command")
+      else ->
+        buildJsonObject {
+          put("ok", true)
+          put("result", buildJsonObject {})
+        }
+    }
 
-    override fun events(): List<JsonObject> = emptyList()
+  override fun events(): List<JsonObject> = emptyList()
 
-    override fun close() {}
-  }
+  override fun close() {}
 }

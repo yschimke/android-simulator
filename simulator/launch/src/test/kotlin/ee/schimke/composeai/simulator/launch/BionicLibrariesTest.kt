@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.launch
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -7,16 +8,13 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class BionicLibrariesTest {
-
-  @Test
-  fun importsTheShimDefinesBindToItsLibcNeedAndTheRestToAnyDefinition() {
+val BionicLibrariesTest by testSuite {
+  test("imports the shim defines bind to its libc need and the rest to any definition") {
     val data = library()
 
     val result = BionicLibraries.rewrite(data, shim = setOf("__errno"))
@@ -31,13 +29,11 @@ class BionicLibrariesTest {
     assertEquals(listOf(2, 2, 0), (0 until 3).map { buf.getShort(VERNAUX[it] + 4).toInt() })
   }
 
-  @Test
-  fun aDefinedSymbolIsTheShims() {
+  test("a defined symbol is the shims") {
     assertEquals(setOf("strlen"), BionicLibraries.definedSymbols(library()))
   }
 
-  @Test
-  fun anApkIsReadiedOnceIntoADirectoryWithTheStandIns() {
+  test("an apk is readied once into a directory with the stand ins") {
     val root = Files.createTempDirectory("bionic").toFile()
     val standIns = File(root, "stand-ins").apply { mkdirs() }
     File(standIns, "libc.so").writeBytes(library())
@@ -71,8 +67,7 @@ class BionicLibrariesTest {
     assertTrue(logs.none { "only on Linux" in it }, logs.toString())
   }
 
-  @Test
-  fun aHostedLauncherReadiesAReactNativeApkFromTheDistributionsStandIns() {
+  test("a hosted launcher readies a react native apk from the distributions stand ins") {
     val root = Files.createTempDirectory("bionic").toFile()
     val home = File(root, "android-simulator")
     File(home, BionicLibraries.SIDECAR).apply {
@@ -133,8 +128,7 @@ class BionicLibrariesTest {
     )
   }
 
-  @Test
-  fun aHostedLauncherReadiesAnAppsOwnLibrariesNoHostBuildStandsIn() {
+  test("a hosted launcher readies an apps own libraries no host build stands in") {
     val root = Files.createTempDirectory("bionic").toFile()
     val home = File(root, "android-simulator")
     File(home, BionicLibraries.SIDECAR).apply {
@@ -217,8 +211,7 @@ class BionicLibrariesTest {
     )
   }
 
-  @Test
-  fun aLaunchWithItsOwnLibraryPathTakesNoRoute() {
+  test("a launch with its own library path takes no route") {
     val root = Files.createTempDirectory("bionic").toFile()
     val home = File(root, "android-simulator")
     File(home, BionicLibraries.SIDECAR).apply {
@@ -247,8 +240,7 @@ class BionicLibrariesTest {
     assertFalse(File(root, "cache/host-natives/bionic").exists())
   }
 
-  @Test
-  fun librariesAHostBuildStandsInForAreLeftOut() {
+  test("libraries a host build stands in for are left out") {
     val root = Files.createTempDirectory("bionic").toFile()
     val standIns = File(root, "stand-ins").apply { mkdirs() }
     File(standIns, "libc.so").writeBytes(library())
@@ -288,8 +280,7 @@ class BionicLibrariesTest {
     assertNull(none)
   }
 
-  @Test
-  fun anotherHostIsLoggedAndGetsNothing() {
+  test("another host is logged and gets nothing") {
     val logs = mutableListOf<String>()
 
     val dir =
@@ -305,8 +296,7 @@ class BionicLibrariesTest {
     assertTrue("only on Linux x86_64" in logs.single(), logs.toString())
   }
 
-  @Test
-  fun aReactNativeApkOnLinuxX8664TakesTheDistributionsStandIns() {
+  test("a react native apk on linux X8664 takes the distributions stand ins") {
     val root = Files.createTempDirectory("bionic").toFile()
     val bundled = File(root, "lib-bionic")
     fun apk(vararg entries: String) =
@@ -332,8 +322,7 @@ class BionicLibrariesTest {
     )
   }
 
-  @Test
-  fun theRestOfAnyApkTakesTheDistributionsStandInsOnLinuxX8664() {
+  test("the rest of any apk takes the distributions stand ins on linux X8664") {
     val bundled = File("lib-bionic")
     val noEnv: (String) -> String? = { null }
 
@@ -345,8 +334,7 @@ class BionicLibrariesTest {
     assertNull(BionicLibraries.standInsForRest({ "/stand-ins" }, { bundled }, "linux-x86_64"))
   }
 
-  @Test
-  fun packedRelocationsBecomeAPlainTableInANewSegment() {
+  test("packed relocations become a plain table in a new segment") {
     val data = packedLibrary()
 
     val out = BionicLibraries.unpackRelocations(data)!!
@@ -375,8 +363,7 @@ class BionicLibrariesTest {
     assertNull(BionicLibraries.unpackRelocations(out))
   }
 
-  @Test
-  fun trailingNullConstructorsNoRelocationFillsAreDropped() {
+  test("trailing null constructors no relocation fills are dropped") {
     // INIT_ARRAY at 0x2000: [0x1000, 0 filled by a relocation, 0, -1]; FINI_ARRAY at 0x2100: [0].
     val buf = ByteBuffer.allocate(0x3000).order(ByteOrder.LITTLE_ENDIAN)
     buf.putInt(0, 0x464c457f).put(4, 2).put(5, 1)
@@ -403,8 +390,7 @@ class BionicLibrariesTest {
     assertFalse(BionicLibraries.dropNullConstructors(data))
   }
 
-  @Test
-  fun destructorsAreDropped() {
+  test("destructors are dropped") {
     // INIT_ARRAY at 0x2000: [0x1000]; FINI_ARRAY at 0x2100: [0x1100, 0x1200], both real.
     val buf = ByteBuffer.allocate(0x3000).order(ByteOrder.LITTLE_ENDIAN)
     buf.putInt(0, 0x464c457f).put(4, 2).put(5, 1)
@@ -429,104 +415,107 @@ class BionicLibrariesTest {
     assertEquals(0L, out.getLong(0x800 + 7 * 8))
     assertFalse(BionicLibraries.dropNullConstructors(data))
   }
+}
 
-  private companion object {
-    /**
-     * A library with a PT_LOAD of 0x5000 bytes, PT_DYNAMIC and PT_NOTE, whose dynamic section has
-     * APS2 relocations: a group of three relative ones by offset delta with addend deltas, then one
-     * GLOB_DAT of symbol 3 at a negative offset delta, without an addend.
-     */
-    fun packedLibrary(): ByteArray {
-      val buf = ByteBuffer.allocate(0x1000).order(ByteOrder.LITTLE_ENDIAN)
-      buf.putInt(0, 0x464c457f).put(4, 2).put(5, 1)
-      buf.putLong(0x20, 0x40).putShort(0x36, 56).putShort(0x38, 3)
-      fun header(i: Int, type: Int, offset: Long, vaddr: Long, size: Long) {
-        val at = 0x40 + i * 56
-        buf.putInt(at, type).putLong(at + 8, offset).putLong(at + 16, vaddr)
-        buf.putLong(at + 32, size).putLong(at + 40, size)
-      }
-      header(0, 1, 0, 0, 0x5000)
-      header(1, 2, 0x800, 0x800, 64)
-      header(2, 4, 0x200, 0x200, 16)
+/**
+ * A library with a PT_LOAD of 0x5000 bytes, PT_DYNAMIC and PT_NOTE, whose dynamic section has APS2
+ * relocations: a group of three relative ones by offset delta with addend deltas, then one GLOB_DAT
+ * of symbol 3 at a negative offset delta, without an addend.
+ */
+private fun packedLibrary(): ByteArray {
+  val buf = ByteBuffer.allocate(0x1000).order(ByteOrder.LITTLE_ENDIAN)
+  buf.putInt(0, 0x464c457f).put(4, 2).put(5, 1)
+  buf.putLong(0x20, 0x40).putShort(0x36, 56).putShort(0x38, 3)
+  fun header(i: Int, type: Int, offset: Long, vaddr: Long, size: Long) {
+    val at = 0x40 + i * 56
+    buf.putInt(at, type).putLong(at + 8, offset).putLong(at + 16, vaddr)
+    buf.putLong(at + 32, size).putLong(at + 40, size)
+  }
+  header(0, 1, 0, 0, 0x5000)
+  header(1, 2, 0x800, 0x800, 64)
+  header(2, 4, 0x200, 0x200, 16)
 
-      fun sleb(v: Long): List<Int> {
-        val bytes = mutableListOf<Int>()
-        var value = v
-        while (true) {
-          val b = (value and 0x7f).toInt()
-          value = value shr 7
-          val done = (value == 0L && b and 0x40 == 0) || (value == -1L && b and 0x40 != 0)
-          bytes += if (done) b else b or 0x80
-          if (done) return bytes
-        }
-      }
-      val stream =
-        "APS2".map { it.code } +
-          listOf(4L, 0x2000L, 3L, 2L or 1L or 8L, 8L, 8L, 0x100L, 0x10L, -0x20L, 1L, 0L, -0x118L)
-            .flatMap(::sleb) +
-          sleb((3L shl 32) or 6L)
-      stream.forEachIndexed { i, b -> buf.put(0x400 + i, b.toByte()) }
-
-      listOf(0x60000011L, 0x400L, 0x60000012L, stream.size.toLong(), 9L, 24L, 0L, 0L)
-        .forEachIndexed { i, v -> buf.putLong(0x800 + i * 8, v) }
-      return buf.array()
-    }
-
-    const val DYNSTR = 0x100
-    const val DYNSYM = 0x200
-    const val VERSYM = 0x300
-    const val VERNEED = 0x400
-    val VERNAUX = listOf(VERNEED + 16, VERNEED + 32, VERNEED + 64)
-    const val SECTIONS = 0x500
-
-    /**
-     * The parts of a bionic library [BionicLibraries.rewrite] reads: imports memcpy@LIBC and
-     * __errno@LIBC_N from libc.so and foo_fn@FOO from libfoo.so, and defines strlen.
-     */
-    fun library(): ByteArray {
-      val buf = ByteBuffer.allocate(SECTIONS + 5 * 64).order(ByteOrder.LITTLE_ENDIAN)
-      buf.putInt(0, 0x464c457f).put(4, 2).put(5, 1)
-      buf.putLong(0x28, SECTIONS.toLong()).putShort(0x3A, 64).putShort(0x3C, 5)
-
-      val strings = ByteArrayOutputStream().apply { write(0) }
-      fun str(s: String): Int = strings.size().also { strings.write("$s\u0000".toByteArray()) }
-      val libc = str("libc.so")
-      val libcVersion = str("LIBC")
-      val libcN = str("LIBC_N")
-      val libfoo = str("libfoo.so")
-      val foo = str("FOO")
-      val symbols =
-        listOf(str("memcpy") to 0, str("__errno") to 0, str("foo_fn") to 0, str("strlen") to 9)
-      strings.toByteArray().forEachIndexed { i, b -> buf.put(DYNSTR + i, b) }
-
-      symbols.forEachIndexed { i, (name, shndx) ->
-        val at = DYNSYM + (i + 1) * 24
-        buf.putInt(at, name).putShort(at + 6, shndx.toShort())
-      }
-      listOf(0, 2, 3, 4, 1).forEachIndexed { i, v -> buf.putShort(VERSYM + i * 2, v.toShort()) }
-
-      // libc.so: LIBC (2), LIBC_N (3); then libfoo.so: FOO (4).
-      buf.putShort(VERNEED, 1).putShort(VERNEED + 2, 2).putInt(VERNEED + 4, libc)
-      buf.putInt(VERNEED + 8, 16).putInt(VERNEED + 12, 48)
-      buf
-        .putShort(VERNAUX[0] + 6, 2)
-        .putInt(VERNAUX[0] + 8, libcVersion)
-        .putInt(VERNAUX[0] + 12, 16)
-      buf.putShort(VERNAUX[1] + 6, 3).putInt(VERNAUX[1] + 8, libcN)
-      buf.putShort(VERNEED + 48, 1).putShort(VERNEED + 50, 1).putInt(VERNEED + 52, libfoo)
-      buf.putInt(VERNEED + 56, 16)
-      buf.putShort(VERNAUX[2] + 6, 4).putInt(VERNAUX[2] + 8, foo)
-
-      fun section(i: Int, type: Int, offset: Int, size: Int, link: Int = 0) {
-        val at = SECTIONS + i * 64
-        buf.putInt(at + 4, type).putLong(at + 24, offset.toLong()).putLong(at + 32, size.toLong())
-        buf.putInt(at + 40, link)
-      }
-      section(1, 3, DYNSTR, strings.size())
-      section(2, 11, DYNSYM, 5 * 24, link = 1)
-      section(3, 0x6FFFFFFF, VERSYM, 5 * 2, link = 2)
-      section(4, 0x6FFFFFFE, VERNEED, 64, link = 1)
-      return buf.array()
+  fun sleb(v: Long): List<Int> {
+    val bytes = mutableListOf<Int>()
+    var value = v
+    while (true) {
+      val b = (value and 0x7f).toInt()
+      value = value shr 7
+      val done = (value == 0L && b and 0x40 == 0) || (value == -1L && b and 0x40 != 0)
+      bytes += if (done) b else b or 0x80
+      if (done) return bytes
     }
   }
+  val stream =
+    "APS2".map { it.code } +
+      listOf(4L, 0x2000L, 3L, 2L or 1L or 8L, 8L, 8L, 0x100L, 0x10L, -0x20L, 1L, 0L, -0x118L)
+        .flatMap(::sleb) +
+      sleb((3L shl 32) or 6L)
+  stream.forEachIndexed { i, b -> buf.put(0x400 + i, b.toByte()) }
+
+  listOf(0x60000011L, 0x400L, 0x60000012L, stream.size.toLong(), 9L, 24L, 0L, 0L).forEachIndexed {
+    i,
+    v ->
+    buf.putLong(0x800 + i * 8, v)
+  }
+  return buf.array()
+}
+
+private const val DYNSTR = 0x100
+
+private const val DYNSYM = 0x200
+
+private const val VERSYM = 0x300
+
+private const val VERNEED = 0x400
+
+private val VERNAUX = listOf(VERNEED + 16, VERNEED + 32, VERNEED + 64)
+
+private const val SECTIONS = 0x500
+
+/**
+ * The parts of a bionic library [BionicLibraries.rewrite] reads: imports memcpy@LIBC and
+ * __errno@LIBC_N from libc.so and foo_fn@FOO from libfoo.so, and defines strlen.
+ */
+private fun library(): ByteArray {
+  val buf = ByteBuffer.allocate(SECTIONS + 5 * 64).order(ByteOrder.LITTLE_ENDIAN)
+  buf.putInt(0, 0x464c457f).put(4, 2).put(5, 1)
+  buf.putLong(0x28, SECTIONS.toLong()).putShort(0x3A, 64).putShort(0x3C, 5)
+
+  val strings = ByteArrayOutputStream().apply { write(0) }
+  fun str(s: String): Int = strings.size().also { strings.write("$s\u0000".toByteArray()) }
+  val libc = str("libc.so")
+  val libcVersion = str("LIBC")
+  val libcN = str("LIBC_N")
+  val libfoo = str("libfoo.so")
+  val foo = str("FOO")
+  val symbols =
+    listOf(str("memcpy") to 0, str("__errno") to 0, str("foo_fn") to 0, str("strlen") to 9)
+  strings.toByteArray().forEachIndexed { i, b -> buf.put(DYNSTR + i, b) }
+
+  symbols.forEachIndexed { i, (name, shndx) ->
+    val at = DYNSYM + (i + 1) * 24
+    buf.putInt(at, name).putShort(at + 6, shndx.toShort())
+  }
+  listOf(0, 2, 3, 4, 1).forEachIndexed { i, v -> buf.putShort(VERSYM + i * 2, v.toShort()) }
+
+  // libc.so: LIBC (2), LIBC_N (3); then libfoo.so: FOO (4).
+  buf.putShort(VERNEED, 1).putShort(VERNEED + 2, 2).putInt(VERNEED + 4, libc)
+  buf.putInt(VERNEED + 8, 16).putInt(VERNEED + 12, 48)
+  buf.putShort(VERNAUX[0] + 6, 2).putInt(VERNAUX[0] + 8, libcVersion).putInt(VERNAUX[0] + 12, 16)
+  buf.putShort(VERNAUX[1] + 6, 3).putInt(VERNAUX[1] + 8, libcN)
+  buf.putShort(VERNEED + 48, 1).putShort(VERNEED + 50, 1).putInt(VERNEED + 52, libfoo)
+  buf.putInt(VERNEED + 56, 16)
+  buf.putShort(VERNAUX[2] + 6, 4).putInt(VERNAUX[2] + 8, foo)
+
+  fun section(i: Int, type: Int, offset: Int, size: Int, link: Int = 0) {
+    val at = SECTIONS + i * 64
+    buf.putInt(at + 4, type).putLong(at + 24, offset.toLong()).putLong(at + 32, size.toLong())
+    buf.putInt(at + 40, link)
+  }
+  section(1, 3, DYNSTR, strings.size())
+  section(2, 11, DYNSYM, 5 * 24, link = 1)
+  section(3, 0x6FFFFFFF, VERSYM, 5 * 2, link = 2)
+  section(4, 0x6FFFFFFE, VERNEED, 64, link = 1)
+  return buf.array()
 }

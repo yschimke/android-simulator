@@ -1,11 +1,11 @@
 package ee.schimke.composeai.simulator.testing
 
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.simulator.launch.AppSimulatorApp
 import ee.schimke.composeai.simulator.launch.AppSimulatorDevice
 import ee.schimke.composeai.simulator.launch.AppSimulatorSession
 import java.io.File
 import java.nio.file.Files
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
@@ -21,9 +21,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-class CrawlerTest {
-  @Test
-  fun aScreenIsItsNamedNodesWithoutBoundsDigitsOrLayoutBoxes() {
+val CrawlerTest by testSuite {
+  test("a screen is its named nodes without bounds digits or layout boxes") {
     val inbox =
       listOf(
         node(text = "Inbox", bounds = listOf(0, 0, 540, 40)),
@@ -51,8 +50,7 @@ class CrawlerTest {
     assertEquals(screen.shape, CrawlScreen(photos, 540, 960).shape)
   }
 
-  @Test
-  fun targetsAreNamedByWhatIsInsideThemAndFoundAgainByLabelAndOrdinal() {
+  test("targets are named by what is inside them and found again by label and ordinal") {
     val nodes =
       listOf(
         node(text = "Search", clickable = true, editable = true, bounds = listOf(0, 0, 540, 40)),
@@ -88,8 +86,7 @@ class CrawlerTest {
     assertEquals(470, again?.y)
   }
 
-  @Test
-  fun aCrawlFindsEveryScreenComesBackByBackOrARestartAndWritesTheSitemap() {
+  test("a crawl finds every screen comes back by back or a restart and writes the sitemap") {
     val out = Files.createTempDirectory("crawl").toFile()
     val app = FakeApp()
     val lines = mutableListOf<String>()
@@ -148,8 +145,7 @@ class CrawlerTest {
     )
   }
 
-  @Test
-  fun aCrawlStopsAtItsBudgetAndItsDepth() {
+  test("a crawl stops at its budget and its depth") {
     val out = Files.createTempDirectory("crawl").toFile()
     val shallow = Crawler(simulator(FakeApp()), out, maxActions = 3).run()
     assertEquals(3, shallow.summary("actions").jsonPrimitive.int)
@@ -159,8 +155,7 @@ class CrawlerTest {
     assertEquals(0, none.summary("actions").jsonPrimitive.int)
   }
 
-  @Test
-  fun aBackendWithNoWaitGetsAPauseInstead() {
+  test("a backend with no wait gets a pause instead") {
     val out = Files.createTempDirectory("crawl").toFile()
     val app = FakeApp(hasWait = false)
     val graph = Crawler(simulator(app), out, maxActions = 1).run()
@@ -168,8 +163,7 @@ class CrawlerTest {
     assertEquals(1, graph.summary("actions").jsonPrimitive.int)
   }
 
-  @Test
-  fun theSitemapShowsATapThatStaysOnItsScreenOnlyWhenItRaisedAnError() {
+  test("the sitemap shows a tap that stays on its screen only when it raised an error") {
     fun edge(label: String, error: String? = null) = buildJsonObject {
       put("from", "s0")
       put("action", buildJsonObject { put("label", label) })
@@ -197,11 +191,11 @@ class CrawlerTest {
     assertTrue("<li>Save → stays here <b>1 error</b></li>" in html, html)
     assertTrue("Refresh" !in html, html)
   }
-
-  private fun simulator(app: FakeApp) = Simulator(app, app.events)
-
-  private fun JsonObject.summary(key: String): JsonElement = this["summary"]!!.jsonObject[key]!!
 }
+
+private fun simulator(app: FakeApp) = Simulator(app, app.events)
+
+private fun JsonObject.summary(key: String): JsonElement = this["summary"]!!.jsonObject[key]!!
 
 private fun node(
   text: String? = null,

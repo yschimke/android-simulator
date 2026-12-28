@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.simulator.scenario.CrashMatcher
 import ee.schimke.composeai.simulator.scenario.ScenarioPhoneSteps
 import ee.schimke.composeai.simulator.scenario.ScenarioRecorder
@@ -19,46 +20,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Test
 
-class ScenarioRecordingAndExportTest {
-
-  private fun node(
-    cls: String,
-    bounds: List<Int>,
-    text: String? = null,
-    desc: String? = null,
-    resourceId: String? = null,
-    flags: List<String> = emptyList(),
-    children: List<JsonObject> = emptyList(),
-  ): JsonObject = buildJsonObject {
-    put("cls", cls)
-    text?.let { put("text", it) }
-    desc?.let { put("desc", it) }
-    resourceId?.let { put("resourceId", it) }
-    put("bounds", buildJsonArray { bounds.forEach { add(JsonPrimitive(it)) } })
-    if (flags.isNotEmpty())
-      put("flags", buildJsonArray { flags.forEach { add(JsonPrimitive(it)) } })
-    if (children.isNotEmpty()) put("children", JsonArray(children))
-  }
-
-  private fun screen(vararg children: JsonObject): JsonObject = buildJsonObject {
-    put(
-      "windows",
-      JsonArray(
-        listOf(
-          node(
-            cls = "android.widget.FrameLayout",
-            bounds = listOf(0, 0, 1080, 1920),
-            children = children.toList(),
-          ),
-        ),
-      ),
-    )
-  }
-
-  @Test
-  fun recordsSelectorsCoalescesTextCollapsesScrollCapturesCrashAndState() {
+val ScenarioRecordingAndExportTest by testSuite {
+  test("records selectors coalesces text collapses scroll captures crash and state") {
     val homeScreen =
       screen(
         node(
@@ -343,8 +307,7 @@ class ScenarioRecordingAndExportTest {
   }
 
   /** A page's pointer is in fractional pixels: its touches are taps all the same. */
-  @Test
-  fun fractionalTouchesRecordATap() {
+  test("fractional touches record a tap") {
     val screen =
       screen(
         node(
@@ -373,8 +336,7 @@ class ScenarioRecordingAndExportTest {
   }
 
   /** A recording with no steps still parses. */
-  @Test
-  fun anEmptyRecordingParses() {
+  test("an empty recording parses") {
     val result = ScenarioRecorder(name = "empty").finish()
     val file = Files.createTempFile("empty", ".yaml").toFile()
     file.writeText(result.scenarioYaml)
@@ -382,8 +344,7 @@ class ScenarioRecordingAndExportTest {
     file.delete()
   }
 
-  @Test
-  fun scrollFollowedByNewlyVisibleTapCollapsesIntoScrollTo() {
+  test("scroll followed by newly visible tap collapses into scroll to") {
     val before = screen(node("android.widget.TextView", listOf(0, 0, 500, 100), text = "Header"))
     val after =
       screen(
@@ -430,8 +391,7 @@ class ScenarioRecordingAndExportTest {
     assertFalse(steps.any { "swipe" in it })
   }
 
-  @Test
-  fun crashMatcherEvaluatesEventsAndReplaysInScenarioRunner() {
+  test("crash matcher evaluates events and replays in scenario runner") {
     val crashEvent = buildJsonObject {
       put("event", "error")
       put("kind", "crash")
@@ -586,8 +546,7 @@ class ScenarioRecordingAndExportTest {
     }
   }
 
-  @Test
-  fun shrinkerMinimisesToEssentialSteps() {
+  test("shrinker minimises to essential steps") {
     val steps = (1..6).map { i -> buildJsonObject { put("tap", "Step $i") } }
     // Only Step 2 followed by Step 5 triggers the crash.
     val minimal =
@@ -603,8 +562,7 @@ class ScenarioRecordingAndExportTest {
     )
   }
 
-  @Test
-  fun exportsComposeTestAndEspressoTests() {
+  test("exports compose test and espresso tests") {
     val yaml =
       """
       name: checkout-empty-cart
@@ -671,8 +629,7 @@ class ScenarioRecordingAndExportTest {
     )
   }
 
-  @Test
-  fun scenarioCommandExportsToOutputFile() {
+  test("scenario command exports to output file") {
     val dir = Files.createTempDirectory("scenario-cmd-test").toFile()
     try {
       val yamlFile = File(dir, "login.yaml")
@@ -708,4 +665,37 @@ class ScenarioRecordingAndExportTest {
       dir.deleteRecursively()
     }
   }
+}
+
+private fun node(
+  cls: String,
+  bounds: List<Int>,
+  text: String? = null,
+  desc: String? = null,
+  resourceId: String? = null,
+  flags: List<String> = emptyList(),
+  children: List<JsonObject> = emptyList(),
+): JsonObject = buildJsonObject {
+  put("cls", cls)
+  text?.let { put("text", it) }
+  desc?.let { put("desc", it) }
+  resourceId?.let { put("resourceId", it) }
+  put("bounds", buildJsonArray { bounds.forEach { add(JsonPrimitive(it)) } })
+  if (flags.isNotEmpty()) put("flags", buildJsonArray { flags.forEach { add(JsonPrimitive(it)) } })
+  if (children.isNotEmpty()) put("children", JsonArray(children))
+}
+
+private fun screen(vararg children: JsonObject): JsonObject = buildJsonObject {
+  put(
+    "windows",
+    JsonArray(
+      listOf(
+        node(
+          cls = "android.widget.FrameLayout",
+          bounds = listOf(0, 0, 1080, 1920),
+          children = children.toList(),
+        ),
+      ),
+    ),
+  )
 }

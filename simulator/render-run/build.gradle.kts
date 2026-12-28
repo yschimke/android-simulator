@@ -7,6 +7,7 @@ plugins {
   alias(libs.plugins.kotlin.jvm)
   alias(libs.plugins.kotlin.serialization)
   application
+  alias(libs.plugins.testballoon)
 }
 
 // One distribution, two roles: `render-run serve` in the guest, `render-run exec` on the host as a
@@ -22,6 +23,7 @@ dependencies {
   implementation(libs.kotlinx.serialization.json)
 
   testImplementation(kotlin("test"))
+  testImplementation(libs.testballoon.framework.core)
 }
 
 tasks.named<Tar>("distTar") {

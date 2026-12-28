@@ -1,12 +1,10 @@
 package ee.schimke.composeai.cli.simulator
 
-import kotlin.test.Test
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertEquals
 
-class SimulatorPoolTest {
-
-  @Test
-  fun `a run's own properties go in the go line, the rest is the standby's command`() {
+val SimulatorPoolTest by testSuite {
+  test("a run's own properties go in the go line, the rest is the standby's command") {
     val command =
       listOf(
         "java",
@@ -34,8 +32,7 @@ class SimulatorPoolTest {
     )
   }
 
-  @Test
-  fun `two runs of one suite share a standby whatever tests they pick`() {
+  test("two runs of one suite share a standby whatever tests they pick") {
     fun command(tests: String) =
       listOf("java", "-Dcomposeai.simulator.instrument.tests=$tests", "Main")
     assertEquals(
@@ -44,8 +41,7 @@ class SimulatorPoolTest {
     )
   }
 
-  @Test
-  fun `a standby is matched on the context the simulator reads, not the whole environment`() {
+  test("a standby is matched on the context the simulator reads, not the whole environment") {
     val command = listOf("java", "Main")
     val dir = java.io.File("/work")
     val base = mapOf("PATH" to "/usr/bin", "GRADLE_BUILD_ID" to "1")

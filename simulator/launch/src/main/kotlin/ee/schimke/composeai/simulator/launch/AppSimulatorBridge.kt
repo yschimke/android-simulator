@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.launch
 
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxPolicy
+import ee.schimke.composeai.simulator.launch.sandbox.SandboxProxy
 import ee.schimke.composeai.simulator.launch.sandbox.Seatbelt
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -19,6 +20,8 @@ internal object AppSimulatorBridge {
     val apk: File,
     val home: File,
     val tmp: File,
+    /** The jail's filtering proxy, where the session's app has a network ([SandboxProxy]). */
+    val proxySocket: String? = null,
   )
 
   /** A bridge's command line, and what it reads besides the JDK, the APK and the distribution. */
@@ -107,7 +110,17 @@ internal object AppSimulatorBridge {
     try {
       val cliJars =
         checkNotNull(AppSimulatorAdb.cliJars(host)) { "the distribution has no command" }
-      val planned = plan(Place(java, cliJars, apk, jail.home, jail.tmp))
+      val planned =
+        plan(
+          Place(
+            java,
+            cliJars,
+            apk,
+            jail.home,
+            jail.tmp,
+            jail.properties[SimulatorJvm.PROPERTY_PROXY_SOCKET],
+          ),
+        )
       val jailed =
         jail.wrap(
           planned.command,
@@ -124,10 +137,21 @@ internal object AppSimulatorBridge {
     }
   }
 
-  /** The JVM of a bridge, up to the command line tool's main class. */
-  fun jvm(java: File, heap: String, cliJars: List<File>, home: File, tmp: File): List<String> =
+  /**
+   * The JVM of a bridge, up to the command line tool's main class. [proxySocket] is [Place]'s: the
+   * bridge points its engine at it, which knows only a port.
+   */
+  fun jvm(
+    java: File,
+    heap: String,
+    cliJars: List<File>,
+    home: File,
+    tmp: File,
+    proxySocket: String?,
+  ): List<String> =
     listOf(java.path, "-Xmx$heap", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1") +
       listOf("-Djava.awt.headless=true", "-Djava.io.tmpdir=${tmp.path}") +
+      listOfNotNull(proxySocket?.let { "-D${SimulatorJvm.PROPERTY_PROXY_SOCKET}=$it" }) +
       // Java reads user.home from the account's passwd entry, not HOME.
       listOf("-Duser.home=${home.path}", "-cp") +
       listOf(

@@ -4,7 +4,9 @@ import ee.schimke.composeai.cli.simulator.desktop.ScreenRecording
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.Base64
 import java.util.Timer
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.schedule
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -37,7 +39,28 @@ internal class AgloseMedia(
       require(image == null || image.isFile) { "camera: no such image: $image" }
       act(if (image == null) "camera pattern" else "camera image $image")
     }
+    val frame = (request["frame"] as? JsonObject)?.string("base64")
+    // A live camera's, many a second: nobody reads how the camera is after each.
+    if (frame != null) return buildJsonObject { put("answer", act("camera image ${film(frame)}")) }
+    if (request.boolean("live") == false) {
+      act("camera pattern")
+      film.getAndSet(null)?.delete()
+    }
     return buildJsonObject { put("answer", act("camera")) }
+  }
+
+  /** The live camera's newest frame, which apksim reads before it answers. */
+  private val film = AtomicReference<File?>()
+
+  private fun film(base64: String): File {
+    val file =
+      film.get()
+        ?: File.createTempFile("aglose-camera-", ".jpg").also {
+          it.deleteOnExit()
+          film.set(it)
+        }
+    file.writeBytes(Base64.getDecoder().decode(base64))
+    return file
   }
 
   private class Recording(
@@ -223,7 +246,7 @@ internal class AgloseMedia(
     /** The commands here, and each one's fields. */
     val FIELDS: Map<String, Set<String>> =
       mapOf(
-        "camera" to setOf("image"),
+        "camera" to setOf("image", "frame", "live"),
         "screenrecord" to setOf("op", "path", "format", "fps", "maxSeconds"),
       )
 

@@ -55,6 +55,7 @@ internal object SimulatorFixtures {
         binaryManifest(
           pkg,
           if (watch) "android.hardware.type.watch" else "android.intent.action.MAIN",
+          "android.intent.category.LAUNCHER",
         ),
       )
       zip.closeEntry()
@@ -71,9 +72,11 @@ internal object SimulatorFixtures {
     return out.toByteArray()
   }
 
-  /** A binary AXML manifest whose root names [packageName] and whose string pool holds [extra]. */
-  fun binaryManifest(packageName: String, extra: String): ByteArray {
-    val strings = listOf("manifest", "package", packageName, extra)
+  /**
+   * A binary AXML manifest whose root names [packageName] and whose string pool holds each [extra].
+   */
+  fun binaryManifest(packageName: String, vararg extra: String): ByteArray {
+    val strings = listOf("manifest", "package", packageName) + extra
     val encoded = strings.map { s ->
       val utf8 = s.toByteArray(Charsets.UTF_8)
       byteArrayOf(s.length.toByte(), utf8.size.toByte()) + utf8 + byteArrayOf(0)

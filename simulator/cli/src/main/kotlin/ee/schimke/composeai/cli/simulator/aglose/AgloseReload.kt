@@ -93,7 +93,7 @@ internal class AgloseReload(
     restart: (keepData: Boolean, reason: String) -> JsonObject,
   ): JsonObject {
     val next =
-      request.string("apk")?.let { File(it).absoluteFile }
+      request.string("apk")?.let(::file)
         ?: throw IllegalArgumentException("update needs `apk`, the path of the new APK")
     require(next.isFile) { "no such APK: $next" }
     if (keepsData(request)) {
@@ -140,6 +140,15 @@ internal class AgloseReload(
         "reload" to setOf("keepData", "clearData", "full", "compile", "hotswap"),
         "update" to setOf("apk", "keepData", "clearData"),
       )
+
+    /**
+     * The APK at [path] as apksim can open it: on a Mac Android's asset loader refuses a path with
+     * `..` or `.` in it.
+     */
+    fun file(path: String): File {
+      val file = File(path).absoluteFile
+      return if (file.toPath().any { "$it" == ".." || "$it" == "." }) file.canonicalFile else file
+    }
 
     /** The Gradle build that a launch's [args] name. */
     fun build(args: List<String>, work: File, log: (String) -> Unit): LiveReload {

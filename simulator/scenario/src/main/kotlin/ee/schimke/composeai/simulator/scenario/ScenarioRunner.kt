@@ -772,6 +772,14 @@ object ScenarioRunner {
     )
   }
 
+  /** Every control command [spec]'s steps send, to tell beforehand whether a backend has them. */
+  fun commandsOf(spec: ScenarioSpec): List<JsonObject> =
+    spec.steps.flatMap { buildCommandsForStep(it, device = null) }
+
+  /** Whether a step of [spec] compares the screen with a golden. */
+  fun comparesGoldens(spec: ScenarioSpec): Boolean =
+    spec.steps.any { "matchesGolden\"" in it.toString() }
+
   internal fun buildCommandsForStep(step: JsonObject, device: String?): List<JsonObject> {
     val commands = mutableListOf<JsonObject>()
     fun withDevice(base: Map<String, JsonElement>): JsonObject {

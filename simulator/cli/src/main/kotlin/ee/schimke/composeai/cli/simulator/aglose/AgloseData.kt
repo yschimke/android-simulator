@@ -1,6 +1,9 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import java.io.File
 import java.util.Base64
+import java.util.zip.ZipFile
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -18,8 +21,8 @@ import kotlinx.serialization.json.put
 
 /**
  * What the app keeps (`db`, `prefs`, `datastore`) and what content providers do (`content`), over
- * apksim's commands of the same names, which answer JSON. [entries] lists the names in one of the
- * app's folders.
+ * our `app-data` plugin's commands of the same names, which answer JSON. [entries] lists the names
+ * in one of the app's folders.
  */
 internal class AgloseData(
   private val entries: (String) -> List<String>,
@@ -34,8 +37,26 @@ internal class AgloseData(
       else -> datastore(request)
     }
 
-  private fun ask(command: String): JsonObject =
-    Json.parseToJsonElement(app().command(command)).jsonObject
+  private fun ask(command: String): JsonObject = Json.parseToJsonElement(tell(command)).jsonObject
+
+  /**
+   * What takes longer than the app's main thread may wait answers `{"later":ID}` until it is done.
+   */
+  private fun tell(command: String): String {
+    val app = app()
+    var answer = app.command("$PLUGIN $command")
+    val until = System.nanoTime() + PATIENCE.inWholeNanoseconds
+    while (true) {
+      val id = LATER.matchEntire(answer)?.groupValues?.get(1) ?: return answer
+      if (System.nanoTime() > until) {
+        throw AgloseCommandFailed(
+          "${command.substringBefore(' ')}: no answer after $PATIENCE; the app may hold a transaction",
+        )
+      }
+      Thread.sleep(POLL_MS)
+      answer = app.command("$PLUGIN later $id")
+    }
+  }
 
   private fun db(request: JsonObject): JsonObject {
     val name = request.string("name")
@@ -125,7 +146,7 @@ internal class AgloseData(
       op == "get" -> read(name, key)
       op == "clear" -> {
         // One that is not there is as good as cleared.
-        if (name in ask("prefs")) app().command("prefs clear ${word(name)}")
+        if (name in ask("prefs")) tell("prefs clear ${word(name)}")
         buildJsonObject {
           put("name", name)
           put("cleared", true)
@@ -133,7 +154,7 @@ internal class AgloseData(
       }
       key == null -> throw IllegalArgumentException("prefs: `key` is required")
       op == "remove" || value == null -> {
-        if (name in ask("prefs")) app().command("prefs remove ${word(name)} ${word(key)}")
+        if (name in ask("prefs")) tell("prefs remove ${word(name)} ${word(key)}")
         buildJsonObject {
           put("name", name)
           put("removed", key)
@@ -141,7 +162,7 @@ internal class AgloseData(
       }
       else -> {
         val (type, text) = put(value, request.string("type"))
-        app().command("prefs set ${word(name)} ${word(key)} $type ${word(text)}".trimEnd())
+        tell("prefs set ${word(name)} ${word(key)} $type ${word(text)}".trimEnd())
         read(name, key)
       }
     }
@@ -318,6 +339,10 @@ internal class AgloseData(
     }
 
   companion object {
+    private const val PLUGIN = "plugin app-data"
+    private val LATER = Regex("""\{"later":(\d+)}""")
+    private val PATIENCE = 30.seconds
+    private const val POLL_MS = 30L
     private const val DATASTORE = "files/datastore"
     private const val PREFERENCES = ".preferences_pb"
     private const val SHARED = "sharedprefs"
@@ -334,6 +359,16 @@ internal class AgloseData(
       )
     private val CONTENT = CONTENT_OPS.values.flatten().toSet() + setOf("op", "uri")
     private val OPS = listOf("list", "get", "set", "remove", "clear")
+
+    /** Whether an apksim build can run the plugin: it needs only a plugin's one control command. */
+    fun available(launcher: File): Boolean = runCatching {
+      ZipFile(File(launcher.canonicalFile.parentFile, "work/apksim.jar")).use { jar ->
+        val context = jar.getEntry("dev/apksim/plugin/PluginContext.class")
+        "(Ldev/apksim/plugin/CommandHandler;)V" in
+          jar.getInputStream(context).readBytes().decodeToString()
+      }
+    }
+      .getOrDefault(false)
 
     val FIELDS =
       mapOf(

@@ -1,6 +1,6 @@
 package ee.schimke.composeai.simulator.scenario
 
-import kotlin.test.Test
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -12,57 +12,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
-class ScenarioPrivacyStepTest {
-
-  private class FakeTransport(
-    private val preConsentViolations: List<JsonObject>,
-  ) : ScenarioRunner.Transport {
-    val sent = mutableListOf<JsonObject>()
-
-    override fun awaitReady(expectedDevices: Int, timeoutMs: Long) {}
-
-    override fun send(command: JsonObject, timeoutMs: Long): JsonObject {
-      sent += command
-      return when ((command["cmd"] as? JsonPrimitive)?.contentOrNull) {
-        "privacy" ->
-          buildJsonObject {
-            put("ok", true)
-            put(
-              "result",
-              buildJsonObject {
-                put("enabled", true)
-                put("preConsentViolations", JsonArray(preConsentViolations))
-              },
-            )
-          }
-        "find" ->
-          buildJsonObject {
-            put("ok", true)
-            put(
-              "result",
-              buildJsonObject {
-                put(
-                  "nodes",
-                  buildJsonArray { add(buildJsonObject { put("text", "Accept") }) },
-                )
-              },
-            )
-          }
-        else ->
-          buildJsonObject {
-            put("ok", true)
-            put("result", buildJsonObject {})
-          }
-      }
-    }
-
-    override fun events(): List<JsonObject> = emptyList()
-
-    override fun close() {}
-  }
-
-  @Test
-  fun failsWhenTrackerLeavesBeforeConsentIsAccepted() {
+val ScenarioPrivacyStepTest by testSuite {
+  test("fails when tracker leaves before consent is accepted") {
     val violation = buildJsonObject {
       put(
         "summary",
@@ -82,8 +33,7 @@ class ScenarioPrivacyStepTest {
     assertTrue("app-measurement.com" in err.message.orEmpty())
   }
 
-  @Test
-  fun passesTapsConsentLabelAndMarksConsentGrantedWhenClean() {
+  test("passes taps consent label and marks consent granted when clean") {
     val transport = FakeTransport(emptyList())
     val phone = ScenarioPhoneSteps(transport, BROWSER_NONE)
     phone.noTrackingBeforeConsent(
@@ -96,4 +46,51 @@ class ScenarioPrivacyStepTest {
       transport.sent.last { (it["cmd"] as? JsonPrimitive)?.contentOrNull == "privacy" }
     assertEquals("Accept", (consentCmd["consentLabel"] as? JsonPrimitive)?.contentOrNull)
   }
+}
+
+private class FakeTransport(
+  private val preConsentViolations: List<JsonObject>,
+) : ScenarioRunner.Transport {
+  val sent = mutableListOf<JsonObject>()
+
+  override fun awaitReady(expectedDevices: Int, timeoutMs: Long) {}
+
+  override fun send(command: JsonObject, timeoutMs: Long): JsonObject {
+    sent += command
+    return when ((command["cmd"] as? JsonPrimitive)?.contentOrNull) {
+      "privacy" ->
+        buildJsonObject {
+          put("ok", true)
+          put(
+            "result",
+            buildJsonObject {
+              put("enabled", true)
+              put("preConsentViolations", JsonArray(preConsentViolations))
+            },
+          )
+        }
+      "find" ->
+        buildJsonObject {
+          put("ok", true)
+          put(
+            "result",
+            buildJsonObject {
+              put(
+                "nodes",
+                buildJsonArray { add(buildJsonObject { put("text", "Accept") }) },
+              )
+            },
+          )
+        }
+      else ->
+        buildJsonObject {
+          put("ok", true)
+          put("result", buildJsonObject {})
+        }
+    }
+  }
+
+  override fun events(): List<JsonObject> = emptyList()
+
+  override fun close() {}
 }

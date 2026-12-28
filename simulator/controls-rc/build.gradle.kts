@@ -8,6 +8,7 @@ plugins {
   id("composeai.jvm-conventions")
   alias(libs.plugins.kotlin.jvm)
   alias(libs.plugins.compose.compiler)
+  alias(libs.plugins.testballoon)
 }
 
 dependencies {
@@ -18,6 +19,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
 
   testImplementation(kotlin("test"))
+  testImplementation(libs.testballoon.framework.core)
 }
 
 // The panels here that draw themselves (`PanelDocuments`), captured at build time into

@@ -11,6 +11,7 @@ plugins {
   alias(libs.plugins.kotlin.jvm)
   alias(libs.plugins.jetbrains.compose)
   alias(libs.plugins.compose.compiler)
+  alias(libs.plugins.testballoon)
 }
 
 dependencies {
@@ -45,4 +46,5 @@ dependencies {
   implementation(libs.jetbrains.compose.ui.tooling.preview)
 
   testImplementation(kotlin("test"))
+  testImplementation(libs.testballoon.framework.core)
 }
