@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator;
 
 import android.app.Application;
+import android.os.IBinder;
 import dev.apksim.plugin.TileRenderer;
 
 /** A tile, drawn by {@link TileClient}. */
@@ -66,6 +67,12 @@ final class TilePage extends RendererPage {
     if (!entered || !connected()) return;
     entered = false;
     event("TileLeaveEvent", "onTileLeaveEvent");
+  }
+
+  /** Only a widget has them. */
+  @Override
+  public IBinder widgetUpdates() {
+    return null;
   }
 
   /** Best effort, as on a watch: an old library's service has no such call. */

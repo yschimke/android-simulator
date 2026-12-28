@@ -28,7 +28,7 @@ public final class InspectPlugin implements ApksimPlugin {
         "leaks",
         new CommandHandler() {
           @Override
-          public String handle(String[] args) throws Exception {
+          public String run(String[] args) throws Exception {
             return Leaks.command(args);
           }
 

@@ -84,6 +84,7 @@ val fetchPluginApi =
     types.set(
       listOf(
         "ActivityResultHandler",
+        "ActivityHandler",
         "ApksimPlugin",
         "BoundServiceHandler",
         "CommandHandler",

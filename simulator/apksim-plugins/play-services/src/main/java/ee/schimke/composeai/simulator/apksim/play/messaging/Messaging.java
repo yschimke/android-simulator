@@ -64,7 +64,7 @@ public final class Messaging {
         CLIENT, i -> i != null && ACTION_CLIENT.equals(i.getAction()), i -> new Service());
     context.addCommand("fcm", new CommandHandler() {
       @Override
-      public String handle(String[] args) {
+      public String run(String[] args) {
         return FcmMessages.command(app, String.join(" ", Arrays.copyOfRange(args, 1, args.length)));
       }
 
