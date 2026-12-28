@@ -77,6 +77,10 @@ internal class AgloseLifecycle(
   }
 
   private fun stopService(request: JsonObject): JsonObject {
+    val more = (request["intent"] as? JsonObject)?.keys.orEmpty() - SERVICE_FIELDS
+    require(more.isEmpty()) {
+      "stopService: on apksim a service is found by `component` or `action`, not ${more.joinToString()}"
+    }
     val args = ApksimBridge.intentArgs(request) { app().info().packageName }
     val named =
       listOf("-n", "-a").firstNotNullOfOrNull { flag ->
@@ -275,13 +279,16 @@ internal class AgloseLifecycle(
   private fun act(line: String): String = app().command(line)
 
   companion object {
+    /** The rest of an intent does not reach the plugin. */
+    private val SERVICE_FIELDS = setOf("component", "action")
+
     /** The commands here, and each one's fields. */
     val FIELDS: Map<String, Set<String>> =
       mapOf(
         "finish" to emptySet(),
         "savedState" to emptySet(),
         "forceStop" to emptySet(),
-        "stopService" to ApksimBridge.INTENT_FIELDS,
+        "stopService" to SERVICE_FIELDS + "intent",
         "components" to emptySet(),
         "screen" to setOf("state", "burnIn", "lowBit"),
         "sleep" to emptySet(),

@@ -169,7 +169,12 @@ val AgloseBridgeTest by testSuite {
           result("""{"cmd":"stopService","intent":{"component":"app/.Sync"}}"""),
         )
         assertEquals("""{"running":false}""", result("""{"cmd":"stopService","action":"a b"}"""))
-        assertContains(error("""{"cmd":"stopService","data":"x:y"}"""), "`component` or `action`")
+        assertContains(error("""{"cmd":"stopService"}"""), "needs a component")
+        assertContains(error("""{"cmd":"stopService","action":"a","data":"x:y"}"""), "data")
+        assertContains(
+          error("""{"cmd":"stopService","intent":{"action":"a","type":"t/x"}}"""),
+          "not type",
+        )
       }
 
       test("the screen goes off and on with the app's lock screen") {

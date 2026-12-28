@@ -343,7 +343,7 @@ error here too.
   (`dump`, `clear`), `quit`.
 - The app's life: `components`, `finish` (the activity in front), `savedState` (it is stopped and brought
   back for it, unless it is behind already), `forceStop` (the process ends and comes back without an
-  activity: `startActivity` opens one; not with several apps on the device) and `stopService` (by `component` or `action`).
+  activity: `startActivity` opens one; not with several apps on the device) and `stopService` (by `component` or `action` alone).
 - The screen's power: `sleep`, `wake` and `screen` (`on`, `off`, and `ambient` on a watch, with `burnIn` and
   `lowBit`). A phone locks as it goes dark, and `wake` unlocks it.
 - `posture` on a folding device: `book`, `tabletop`, `half-opened`, `flat`. The fold runs across the display
