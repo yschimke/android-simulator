@@ -98,6 +98,11 @@ internal class AgloseBridge(
    * and one in the watch's launcher cannot: they get it once they show.
    */
   private val holds: Boolean = true,
+  /** `--audio`, and whether apksim itself plays on this computer's speakers. */
+  soundMode: String = AgloseAudio.MUTE,
+  soundIsNative: Boolean = false,
+  /** `--audio-record`. */
+  soundFile: File? = null,
   /** Whether the app has our `host` plugin, whose lines [AgloseHost.heard] reads. */
   private val hostEvents: Boolean = false,
 ) {
@@ -223,6 +228,7 @@ internal class AgloseBridge(
     turn.withLock {
       ended = true
       close()
+      audio.close()
     }
     return 0
   }
@@ -273,6 +279,7 @@ internal class AgloseBridge(
     google.started()
     privacy.started(fresh)
     size?.let(app::command)
+    audio.started()
     read(others.first).http.started(record)
     configured.apply(state)
     if (!waits) return
@@ -369,8 +376,8 @@ internal class AgloseBridge(
   }
 
   internal fun reply(request: JsonObject): JsonObject =
-    // The log is this bridge's own: a window reads it whatever the app is doing.
-    if (request.string("cmd") == "logcat") answer(request) else turn.withLock { answer(request) }
+    // The log and the sound are this bridge's own: a viewer reads them whatever the app is doing.
+    if (request.string("cmd") in OWN) answer(request) else turn.withLock { answer(request) }
 
   private fun answer(request: JsonObject): JsonObject {
     val result = runCatching {
@@ -466,6 +473,7 @@ internal class AgloseBridge(
       in AgloseHealth.FIELDS -> health.handle(request)
       in AgloseUi.FIELDS -> read(others.current(request)).ui.handle(cmd, request)
       in AgloseMedia.FIELDS -> media.handle(cmd, request)
+      in AgloseAudio.FIELDS -> audio.handle(request)
       in AgloseLifecycle.FIELDS -> lifecycle.handle(cmd, request)
       in AgloseSurfaces.FIELDS -> surfaces.handle(cmd, request)
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
@@ -532,6 +540,8 @@ internal class AgloseBridge(
   private val shell = AgloseShell(watch) { app }
   private val health = AgloseHealth { app }
   private val media = AgloseMedia(event = ::emit) { app }
+  private val audio =
+    AgloseAudio(soundMode, soundIsNative) { launched }.apply { soundFile?.let(::record) }
   private val files = AgloseFiles { app }
   private val host = AgloseHost(files, ::emit) { app }
 
@@ -896,6 +906,7 @@ internal class AgloseBridge(
   companion object {
     private val CLICKABLE = JsonPrimitive("clickable")
     private const val DP_DPI = 160
+    private val OWN = setOf("logcat", "audio")
     private val SPACES = Regex("\\s+")
     private const val MAX_NODES = 10_000
 
@@ -962,6 +973,7 @@ internal class AgloseBridge(
         AgloseUi.FIELDS +
         AgloseLifecycle.FIELDS +
         AgloseMedia.FIELDS +
+        AgloseAudio.FIELDS +
         AgloseSurfaces.FIELDS +
         AgloseGoogle.FIELDS +
         AgloseHttp.FIELDS +
@@ -1101,6 +1113,13 @@ internal class AgloseBridge(
             AgloseState.clock(AgloseState.read(files, value(AgloseState.DEVICE) ?: "phone")).second
           }
             .getOrElse { fail(it.message ?: "$it") }
+      // As the simulator: only an app that a person looks at is heard.
+      val sound =
+        value(AgloseAudio.FLAG) ?: if ("--window" in rest) AgloseAudio.HOST else AgloseAudio.MUTE
+      if (sound !in AgloseAudio.MODES) {
+        fail("${AgloseAudio.FLAG} is ${AgloseAudio.MODES.joinToString()}, not $sound")
+      }
+      val soundIsNative = System.getProperty("os.name").startsWith("Mac")
       val watchOrTv = KIND in rest || value("--device") in NO_CAMERA
       // Data slots of its own, so `--fresh` never clears what the person's own apksim runs keep.
       val options =
@@ -1138,6 +1157,7 @@ internal class AgloseBridge(
           (if (takes(launcher, PROCESSES)) listOf(PROCESSES, value(PROCESSES) ?: "declared")
           else emptyList()) +
           JailProxy.properties(JailProxy.start()).flatMap { listOf("--jvm", it) } +
+          AgloseAudio.options(sound, soundIsNative) +
           (if (NO_INSPECT in rest) emptyList() else AgloseHttp.OPTIONS) +
           (value(REPLAY)?.let { listOf("--network", "replay", File(it).absolutePath) }
             ?: emptyList()) +
@@ -1197,6 +1217,9 @@ internal class AgloseBridge(
           activity = value("--activity"),
           holds = CAR !in rest && "--watchface" !in rest && "--launcher" !in rest,
           hostEvents = AgloseHost.FLAG in rest,
+          soundMode = sound,
+          soundIsNative = soundIsNative,
+          soundFile = value(AgloseAudio.RECORD)?.let(::File),
         )
       try {
         bridge.start(fresh = "--fresh" in rest, from = value(AgloseSnapshots.FROM))
@@ -1290,6 +1313,7 @@ internal class AgloseBridge(
                                        [--findings RULES [--findings-ignore RULES]]
                                        [--strict-mode] [--detect-leaks] [--screen-reader]
                                        [--state FILE]... [--state-device NAME]
+                                       [--audio host|mute|none] [--audio-record FILE.wav]
                                        [--frames FILE] [--window] [--host-events DIR]
                                        [--keep-alive | --relaunch] [--no-control]
        android-simulator aglose-bridge --install
@@ -1342,6 +1366,9 @@ ordinary options.
 --state FILE         a device's state (JSON or YAML, repeatable): each section is a command and its
                      arguments, applied before the first screen; --state-device (phone) is the name
                      that its `devices` may have more for. Its `clock` is --clock and --timezone here
+--audio MODE         host plays the app's sound on this computer (with --window the default), mute
+                     only keeps its time and serves the `audio` command (the default without), none
+                     leaves the app without sound and its decoders; --audio-record FILE writes a WAV
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format
 --host-events DIR    say what the app asks of this computer (a link, a share, a file picker, what it
                      copies) as the simulator's `handoff`, `pick` and `clipboard` events, with

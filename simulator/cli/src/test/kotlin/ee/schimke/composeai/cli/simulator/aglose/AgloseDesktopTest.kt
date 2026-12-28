@@ -51,6 +51,20 @@ val AgloseDesktopTest by testSuite {
         assertTrue(options.control)
       }
 
+      test("the shell plays the sound, and the bridge in the sandbox only hands it over") {
+        val host = desktop()
+        assertTrue(host.sound)
+        assertContains(host.bridgeArgs.zipWithNext(), "--audio" to "mute")
+        val mute = desktop("--audio", "mute")
+        assertFalse(mute.sound)
+        assertEquals(1, mute.bridgeArgs.count { it == "--audio" })
+        val none = desktop("--audio=none")
+        assertFalse(none.sound)
+        assertContains(none.bridgeArgs.zipWithNext(), "--audio" to "none")
+        val refused = of(apk, "--desktop", "--audio", "loud", "--backend", "aglose")
+        assertContains(assertIs<AgloseDesktop.Launch.Refused>(refused).message, "not loud")
+      }
+
       test("qualifiers keep a size of their own and get one otherwise") {
         val night = desktop("--qualifiers", "+night").bridgeArgs
         assertContains(night.zipWithNext(), "--device" to "412x732@1.0")

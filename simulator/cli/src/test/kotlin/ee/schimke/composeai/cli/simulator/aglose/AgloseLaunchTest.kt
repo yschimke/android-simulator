@@ -279,6 +279,15 @@ val AgloseLaunchTest by testSuite {
         )
       }
 
+      test("the sound's options are passed on, a recording's file from here") {
+        val args = arrayOf("a.apk", "--audio", "mute", "--audio-record", "a.wav")
+        val bridge = assertIs<AgloseLaunch.Aglose>(of(*args, "--backend", "aglose")).bridgeArgs
+        assertContains(bridge.zipWithNext(), "--audio" to "mute")
+        assertContains(bridge.zipWithNext(), "--audio-record" to java.io.File("a.wav").absolutePath)
+        val refused = of("a.apk", "--audio", "loud", "--backend", "aglose")
+        assertContains(assertIs<AgloseLaunch.Refused>(refused).message, "--audio has no loud")
+      }
+
       test("where the device is, what it calls itself and a debugger's port are passed on") {
         val control = arrayOf("a.apk", "--control", "stdio")
         assertEquals(

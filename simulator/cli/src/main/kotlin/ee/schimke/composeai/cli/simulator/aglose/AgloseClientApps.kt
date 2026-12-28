@@ -20,21 +20,26 @@ internal class AgloseClientApps : AgloseApps {
     beside: List<File>,
   ): AgloseApp {
     val device = if (beside.isEmpty()) null else AgloseSharedDevice(beside)
+    val sound = AgloseSound()
     val launch =
       ApksimLaunch.of(launcher.toPath(), apk.toPath())
         .options(*options.toTypedArray())
         .output {
           device?.heard(it)
+          sound.heard(it)
           output(it)
         }
         .log { log(AgloseApp.LogLine(it.level(), it.time(), it.thread(), it.tag(), it.message())) }
-    if (device != null)
-      launch.processBuilder { device.process(it.arguments(), it.folder().toFile()) }
-    val app = App(launch.start())
+    launch.processBuilder {
+      sound.folder = it.folder().toFile()
+      device?.process(it.arguments(), it.folder().toFile()) ?: ProcessBuilder(it.arguments())
+    }
+    val app = App(launch.start(), sound)
     return device?.started(app) ?: app
   }
 
-  private class App(private val instance: ApksimInstance) : AgloseApp {
+  private class App(private val instance: ApksimInstance, private val sound: AgloseSound) :
+    AgloseApp {
     override fun command(line: String): String =
       try {
         instance.run(line)
@@ -87,6 +92,8 @@ internal class AgloseClientApps : AgloseApps {
         override fun close() = frames.close()
       }
     }
+
+    override fun sound(heard: (AgloseMixer.Chunk) -> Unit) = sound.open(heard)
 
     override val pid: Long = instance.pid()
 

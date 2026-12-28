@@ -271,6 +271,12 @@ internal sealed interface AgloseLaunch {
           "--fingerprint" -> passed += listOf(AgloseBridge.BUILD, "FINGERPRINT=${value()}")
           "--model" -> passed += listOf(AgloseBridge.BUILD, "MODEL=${value()}")
           "--debug" -> debug = true
+          AgloseAudio.FLAG ->
+            value().let {
+              if (it !in AgloseAudio.MODES) throw Unsupported("$flag has no $it")
+              passed += listOf(flag, it)
+            }
+          AgloseAudio.RECORD -> passed += listOf(flag, File(value()).absolutePath)
           "--cutout" -> {
             if (!cutouts()) {
               throw Unsupported(

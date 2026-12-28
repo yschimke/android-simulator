@@ -267,7 +267,7 @@ The launch options it takes are `--control stdio`, `--window`, `--headless`, `--
 wear, tv, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language, a watch's `round` and `watch`),
 `--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
-`--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--privacy-canaries`, `--state`, `--screen-reader`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--wear-renderers`, `--watchface` and `--dwf-runtime`,
+`--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--privacy-canaries`, `--state`, `--screen-reader`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), `--cutout`, `--from-snapshot`, `--audio` and `--audio-record`, `--install` and `--apps`, on a watch `--launcher`, `--wear-renderers`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), `--project` with `--module`, `--variant`, `--gradle-arg` and `--live`, and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). [`--scenario`](#scenarios) runs there too, with its matrix, goldens and store screenshots; the step `browser` has nothing behind it there, and a `waitFor: { screen: … }` needs a fingerprint that this backend recorded. [`--state`](#device-state) sets the device up before the app's first screen (after its `Application.onCreate`; a car app, a watch face and an app under `--launcher` get it once they show), with every section whose command works there; a section or field that does not is refused by name at launch, and `configure` lists it as `skipped`. `screenReader` and `--screen-reader` are apksim's own reader, whose words and order can differ from this one's; `focus` goes by Tab on a TV too. `check --backend aglose` runs the common checks there, and with `--findings` the rules that it has an answer to; the others are skipped by name. [`privacy`](#privacy-and-data-safety-audit-android-simulator-privacy---privacy-canaries) audits an app there with `--backend aglose`. `scenario` and `compare`'s other side always use this simulator.
@@ -384,6 +384,11 @@ error here too.
   `absoluteElevationMeters`. There is no `lap` or `permissionLost`.
 - `camera` (`image`, or none for the test card; not `video`, `frame`, `live` or `size`): a phone or
   tablet there has a back and a front camera, a watch and a television have none.
+- `audio` (`mute`, `record`, and `pull` with `sinceSeq`, `pcm` and `maxBytes`; not `volume`): what plays and how
+  loud, a WAV file of it, or its samples, as a session's page in the browser plays them. All apps on the device are in it.
+  `--audio host`, the default with a window, plays it on this computer. `AudioTrack` is heard, which Media3 plays through;
+  `MediaPlayer` and `SoundPool` need a build later than the pinned one. Not heard anywhere there: `ToneGenerator`, and
+  apps that play through OpenSL ES or AAudio, as many games do.
 - `screenrecord` (`start`, `stop`, `status`, `path`, `format`, `fps` up to 30, `maxSeconds`): apksim
   writes Motion-JPEG, which the host's `ffmpeg` makes an MP4 or GIF of when it stops. Without
   `ffmpeg`, or with an `.avi` path, the AVI itself is kept. Turning or resizing the display ends the
@@ -5832,6 +5837,7 @@ this section are the same. The differences:
   variable they stay in this simulator, and the launch says why. A desk clock is always this simulator's.
 - **No home screen.** When Back or Home leaves the app, apksim shows a screen that a click leaves for the app again.
 - **The camera and the microphone** are apksim's own test ones, not this computer's.
+- **The sound** is played by the window (`--audio host`, the default), as the sandbox has no speakers. `--audio mute` leaves it out.
 - **What the window's menus ask that apksim has no command for** is refused in the status line.
 
 ### The 3D device view

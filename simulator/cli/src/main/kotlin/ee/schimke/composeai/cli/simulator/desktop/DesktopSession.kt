@@ -95,6 +95,8 @@ internal class DesktopSession(
    * [GlassesWindow] beside the app's; null for no glasses.
    */
   private val glassesFrames: File? = null,
+  /** The shell plays the app's sound, which its own JVM cannot from where it runs. */
+  sound: Boolean = false,
   /** `--record <scenario.yaml>`: records user inputs and events as a scenario. */
   private val recordFile: File? = null,
   /** Starting `--state` sections to capture alongside the recorded scenario. */
@@ -109,6 +111,7 @@ internal class DesktopSession(
   private val ids = AtomicLong(1)
   private val replies = ConcurrentHashMap<String, CompletableFuture<JsonObject>>()
   private val link = DeviceLink(::send)
+  private val sound = if (sound) DesktopSound(::send, log) else null
   /** `--browser host`'s broker, which takes the app's web links before [broker] does. */
   val browserBroker = browser?.invoke(link)
   @Volatile private var title = initialTitle
@@ -261,6 +264,7 @@ internal class DesktopSession(
     when ((json["event"] as? JsonPrimitive)?.contentOrNull) {
       "ready" -> {
         ready = true
+        sound?.start()
         // The window may have been sized by the window manager before the app was there; a
         // foldable keeps its own screens ([readDisplay] finds out which it is first).
         readDisplay {
@@ -768,6 +772,7 @@ internal class DesktopSession(
           complications?.close()
           style?.close()
           network?.close()
+          sound?.close()
           hostApprovals?.close()
           saver.shutdownNow()
           glassesWindow?.close()

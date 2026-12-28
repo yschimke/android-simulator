@@ -50,6 +50,8 @@ internal class AgloseDesktop private constructor(private val options: Options) {
     val hostApproval: String? = null,
     /** `--control stdio`: an agent has the session too. */
     val control: Boolean = false,
+    /** The shell plays the app's sound: `--audio host`, the default. */
+    val sound: Boolean = true,
     val verbose: Boolean = false,
   ) {
     val apk: File
@@ -156,6 +158,7 @@ internal class AgloseDesktop private constructor(private val options: Options) {
             }
           },
         hostApproval = options.hostApproval,
+        sound = options.sound,
       )
 
     val bridgeArgs = buildList {
@@ -307,6 +310,7 @@ internal class AgloseDesktop private constructor(private val options: Options) {
         "--allow-host-ports",
         "--host-approval",
         "--control",
+        AgloseAudio.FLAG,
       )
     private val FLAGS = setOf(FLAG, "--no-profile", "--no-sandbox")
 
@@ -382,11 +386,20 @@ internal class AgloseDesktop private constructor(private val options: Options) {
           .toSet()
 
       val rest = ownOptionsOut(args)
+      val sound = args.flagValue(AgloseAudio.FLAG) ?: AgloseAudio.HOST
+      if (sound !in AgloseAudio.MODES) {
+        return unable("${AgloseAudio.FLAG} is ${AgloseAudio.MODES.joinToString()}, not $sound")
+      }
+      // The bridge is in the sandbox, without the speakers: it hands the samples to the shell.
+      val quiet =
+        listOf(AgloseAudio.FLAG, if (sound == AgloseAudio.NONE) sound else AgloseAudio.MUTE)
       val sized = sized(rest, DesktopLaunch.dpi(hostScale()))
       // With no home screen here, an app that finishes or is left with Back opens again.
       val relaunch = listOf(AgloseBridge.RELAUNCH).filter { it !in rest }
       val bridgeArgs =
-        when (val made = launch(sized + listOf("--control", "stdio", "--headless") + relaunch)) {
+        when (
+          val made = launch(sized + quiet + listOf("--control", "stdio", "--headless") + relaunch)
+        ) {
           is AgloseLaunch.Aglose -> made.bridgeArgs
           is AgloseLaunch.Refused -> return Launch.Refused(made.message)
           is AgloseLaunch.Simulator -> return Launch.Simulator(made.note.orEmpty())
@@ -426,6 +439,7 @@ internal class AgloseDesktop private constructor(private val options: Options) {
           allowHostPorts = ports,
           hostApproval = approval,
           control = control != null,
+          sound = sound == AgloseAudio.HOST,
           verbose = "--verbose" in args || "-v" in args,
         )
       if (options.sandbox !in Sandbox.MODES) {
