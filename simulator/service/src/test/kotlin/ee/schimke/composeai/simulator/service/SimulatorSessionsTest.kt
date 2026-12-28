@@ -300,6 +300,8 @@ val SimulatorSessionsTest by testSuite {
         runtime.others = listOf(runtime.apksim)
         assertEquals(null, start().backend)
         assertEquals(false, pool.choosesBackend())
+        assertTrue(pool.choosesBackend("apksim"), "a build's project names one")
+        assertEquals(false, pool.choosesBackend(SimulatorBackends.SIMULATOR))
         registry.putConfig("demo", registry.get("demo")!!.config.copy(backend = "apksim"))
         assertTrue(pool.choosesBackend())
         assertEquals("apksim", start().backend)

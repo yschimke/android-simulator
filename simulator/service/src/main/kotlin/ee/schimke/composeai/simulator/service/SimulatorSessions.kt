@@ -624,12 +624,13 @@ class SimulatorSessions(
 
   /**
    * Whether a session that names no backend may run on another than the simulator: the page then
-   * offers no choice of its own ([simulatorViewerBody]).
+   * offers no choice of its own ([simulatorViewerBody]). [build] is the default of the project
+   * whose build the page is for ([SimulatorProjectConfig.backend]).
    */
-  fun choosesBackend(): Boolean =
-    listOfNotNull(defaultBackend).plus(registry.list().mapNotNull { it.config.backend }).any {
-      it != SimulatorBackends.SIMULATOR
-    }
+  fun choosesBackend(build: String? = null): Boolean =
+    listOfNotNull(defaultBackend, build)
+      .plus(registry.list().mapNotNull { it.config.backend })
+      .any { it != SimulatorBackends.SIMULATOR }
 
   /**
    * What runs a session that asked for [asked]: that, or where it named nothing the default,
