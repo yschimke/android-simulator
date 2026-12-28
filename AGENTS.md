@@ -116,6 +116,19 @@ scripts/run-at.sh HEAD~1 host-natives --with host-natives/test_bionic_libc.py --
 - **Fix the gap for every app:** change the stand-in or the shadow, not the one app. Where the
   simulator has to say no, report it so the next triage names it.
 
+## Fix the kind of fault, not the one case
+
+A bug fix, or a change to a shadow, a stand-in or a native shim, looks for the same fault elsewhere
+before the PR opens: other methods of the same class, other ways to reach the same stand-in, the
+other engine. The PR's "Siblings" section (`.github/pull_request_template.md`) gives the command that
+lists them and says what became of each: fixed here, an issue number, or why it is not the same
+fault. It also names the check that fails for the next one. A long list is not a reason to grow the
+PR: fix the ones that share the cause and file the rest. An agent opening a PR through the API gets
+no template, so it copies the headings itself.
+
+A reviewer writes their own search for the same question rather than running the PR's command, which
+is text its author wrote, and says so when a sibling is missing from the list.
+
 ## Releasing
 
 `release-please` cuts a draft release from the PR titles; `release.yml` builds and attaches
