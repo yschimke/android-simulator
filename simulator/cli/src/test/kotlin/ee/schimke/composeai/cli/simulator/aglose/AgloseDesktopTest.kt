@@ -42,12 +42,6 @@ val AgloseDesktopTest by testSuite {
           assertContains(assertIs<AgloseDesktop.Launch.Simulator>(launch).note, why)
         stays("wear", of(apk, "--desktop", form = ApkFormFactor.WEAR))
 
-        val records = setOf("android.permission.RECORD_AUDIO")
-        stays("microphone", of(apk, "--desktop", permissions = records))
-        assertIs<AgloseDesktop.Launch.Desktop>(
-          of(apk, "--desktop", "--backend", "aglose", permissions = records),
-        )
-
         stays("API 37, not 36", of(apk, "--desktop", "--sdk", "36"))
         stays("API 37, not 36", of(apk, "--desktop", "--sdk", "36", env = "aglose"))
         assertIs<AgloseDesktop.Launch.Refused>(
@@ -224,7 +218,6 @@ private class AgloseDesktopFixture {
     display: Boolean = true,
     form: ApkFormFactor = ApkFormFactor.PHONE,
     byDefault: Boolean = true,
-    permissions: Set<String> = emptySet(),
     missing: Boolean = false,
     install: () -> String? = { null },
   ): AgloseDesktop.Launch {
@@ -261,7 +254,6 @@ private class AgloseDesktopFixture {
         )
       },
       byDefault = { byDefault },
-      permissionsOf = { permissions },
       fetchLater = { missing },
       install = install,
     )

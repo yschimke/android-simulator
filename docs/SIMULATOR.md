@@ -5838,7 +5838,6 @@ android-simulator desktop install app.apk -- --backend robolectric   # for every
 
 A launch that names no backend stays on Robolectric, and says why, for an app that
 
-- can record sound (`RECORD_AUDIO`), since apksim does not hear this computer's microphone;
 - has data here that the simulator's Android keystore encrypted, which apksim cannot take over;
 - is opened from the computer's menu before apksim's build (about 420 MB) is on it. The build is fetched meanwhile, and
   the next launch has it. `desktop install` fetches it first.

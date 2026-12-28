@@ -3,7 +3,6 @@ package ee.schimke.composeai.cli.simulator.aglose
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.LaunchTopology
 import ee.schimke.composeai.cli.simulator.LocalShare
-import ee.schimke.composeai.cli.simulator.ManifestSignals
 import ee.schimke.composeai.cli.simulator.PairedLaunch
 import ee.schimke.composeai.cli.simulator.desktop.ApkLauncherInfo
 import ee.schimke.composeai.cli.simulator.desktop.DesktopHostApprovals
@@ -22,7 +21,6 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipFile
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -293,7 +291,6 @@ internal class AgloseDesktop private constructor(private val options: Options) {
   companion object {
     private const val MAIN_CLASS = "ee.schimke.composeai.cli.simulator.SimulatorMainKt"
     private const val FLAG = "--desktop"
-    private const val RECORD_AUDIO = "android.permission.RECORD_AUDIO"
     private const val QUIT = "shell-quit"
     private const val QUIT_SECONDS = 15L
 
@@ -338,7 +335,6 @@ internal class AgloseDesktop private constructor(private val options: Options) {
         System.getProperty("os.name").equals("Linux", true) &&
           (!env(AgloseBridge.LAUNCHER_ENV).isNullOrBlank() || AgloseInstall().unavailable() == null)
       },
-      permissionsOf: (File) -> Set<String> = ::permissions,
       /**
        * Fetches the build for the next launch, when it is not here and nobody sees this one wait.
        */
@@ -459,9 +455,6 @@ internal class AgloseDesktop private constructor(private val options: Options) {
         }
       // What a person would lose by a move that they did not ask for.
       if (asked == null) {
-        if (RECORD_AUDIO in permissionsOf(apk)) {
-          return unable("it can record sound, and apksim has no microphone")
-        }
         if (profile != null) {
           if (AgloseDesktopData.staysBehind(profile, AgloseDesktopData.of(profile))) {
             return unable("its data here is encrypted with keys that apksim cannot take over")
@@ -478,16 +471,6 @@ internal class AgloseDesktop private constructor(private val options: Options) {
         }
       return Launch.Desktop(options)
     }
-
-    private fun permissions(apk: File): Set<String> = runCatching {
-      ZipFile(apk).use { zip ->
-        ManifestSignals.read(
-            zip.getInputStream(zip.getEntry("AndroidManifest.xml")).readBytes(),
-          )
-          .permissions
-      }
-    }
-      .getOrDefault(emptySet())
 
     /**
      * An app opened from the computer's menu has nowhere to say that it downloads 400 MB first. It
