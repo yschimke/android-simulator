@@ -4,13 +4,17 @@ import com.google.common.truth.Truth.assertThat
 import de.infix.testBalloon.framework.core.testSuite
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.io.PrintStream
+import java.io.SequenceInputStream
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.Channels
 import java.nio.channels.ServerSocketChannel
 import java.util.Base64
 import java.util.Collections
+import java.util.Enumeration
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -498,7 +502,7 @@ val ApksimBridgeTest by testSuite {
             tmp.newFolder(),
             // The app ends by itself, as when Back finishes its last activity.
             """{"id":1,"cmd":"apksim","args":["ctl","test","quit"]}""",
-            // Time for the fake app to end (it polls every 50 ms).
+            UNTIL + "exit",
             """{"id":2,"cmd":"wait","until":"still","ms":300}""",
             """{"id":3,"cmd":"tap","x":1,"y":2}""",
             """{"id":4,"cmd":"restart","keepData":false,"settle":false}""",
@@ -529,8 +533,7 @@ val ApksimBridgeTest by testSuite {
             null,
             state,
             """{"id":1,"cmd":"apksim","args":["ctl","test","quit"]}""",
-            """{"id":2,"cmd":"wait","ms":500}""",
-            """{"id":3,"cmd":"wait","ms":100}""",
+            UNTIL + "restarted",
             """{"id":4,"cmd":"tap","x":1,"y":2}""",
             relaunch = true,
             exits = exits,
@@ -550,7 +553,7 @@ val ApksimBridgeTest by testSuite {
           state,
           """{"id":1,"cmd":"quit"}""",
           """{"id":2,"cmd":"apksim","args":["version"]}""",
-          """{"id":3,"cmd":"wait","ms":500}""",
+          UNTIL + "exit",
           relaunch = true,
           exits = exits,
         )
@@ -575,10 +578,7 @@ val ApksimBridgeTest by testSuite {
             null,
             state,
             """{"id":1,"cmd":"apksim","args":["ctl","test","quit"]}""",
-            """{"id":2,"cmd":"wait","ms":500}""",
-            """{"id":3,"cmd":"ping"}""",
-            """{"id":4,"cmd":"apksim","args":["version"]}""",
-            """{"id":5,"cmd":"ping"}""",
+            UNTIL + "exit",
             relaunch = true,
             exits = exits,
           )
@@ -655,6 +655,16 @@ val ApksimBridgeTest by testSuite {
     }
 }
 
+/** Before an event's name, in place of a request: a fixed wait is too short on a busy machine. */
+private const val UNTIL = "until "
+
+private fun <T> Iterator<T>.asEnumeration(): Enumeration<T> =
+  object : Enumeration<T> {
+    override fun hasMoreElements(): Boolean = hasNext()
+
+    override fun nextElement(): T = next()
+  }
+
 private class ApksimBridgeFixture {
   val tmp = TemporaryFolder().apply { create() }
 
@@ -709,6 +719,7 @@ private class ApksimBridgeFixture {
       setExecutable(true)
     }
 
+  /** Runs [requests] in turn; one that begins with [UNTIL] waits for that event instead. */
   fun session(vararg requests: String): ApksimBridgeSession =
     session(null, tmp.newFolder(), *requests)
 
@@ -736,7 +747,18 @@ private class ApksimBridgeFixture {
         relaunch = relaunch,
         relaunchAfterMs = 0,
       )
-    val code = bridge.run(requests.joinToString("\n").reader().buffered())
+    // Asked for one at a time, so a client that waits keeps its end open meanwhile, as a real one.
+    val input =
+      requests
+        .asSequence()
+        .map { request ->
+          if (request.startsWith(UNTIL)) {
+            awaitEvent(out, request.removePrefix(UNTIL), exits.takeUnless { keepAlive })
+            InputStream.nullInputStream()
+          } else "$request\n".byteInputStream()
+        }
+        .iterator()
+    val code = bridge.run(SequenceInputStream(input.asEnumeration()).bufferedReader())
     assertThat(code).isEqualTo(0)
     return ApksimBridgeSession(
       out.toString().lines().filter(String::isNotBlank).map {
@@ -745,6 +767,17 @@ private class ApksimBridgeFixture {
       err.toString(),
       File(state, "calls").readLines(),
     )
+  }
+
+  /** Until the bridge has said [event] and, for an `exit`, told [exits] of it. */
+  private fun awaitEvent(out: ByteArrayOutputStream, event: String, exits: List<Int>?) {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+    while (
+      "\"event\":\"$event\"" !in out.toString() || (event == "exit" && exits?.isEmpty() == true)
+    ) {
+      check(System.nanoTime() < deadline) { "no $event event in 30 s: $out" }
+      Thread.sleep(10)
+    }
   }
 
   /**
