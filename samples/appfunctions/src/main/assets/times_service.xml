@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<appfunctions>
+  <appfunction>
+    <id>Times#multiply</id>
+    <enabledByDefault>true</enabledByDefault>
+    <description>Multiplies a by b.</description>
+    <parameters>
+      <dataTypeMetadata><id></id><isNullable>false</isNullable><type>6</type></dataTypeMetadata>
+      <id></id><isRequired>true</isRequired><name>a</name>
+    </parameters>
+    <parameters>
+      <dataTypeMetadata><id></id><isNullable>false</isNullable><type>6</type></dataTypeMetadata>
+      <id></id><isRequired>true</isRequired><name>b</name>
+    </parameters>
+    <response><id></id><valueType><id></id><isNullable>false</isNullable><type>6</type></valueType></response>
+    <functionId>Times#multiply</functionId>
+  </appfunction>
+</appfunctions>

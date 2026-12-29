@@ -16,5 +16,15 @@
         <action android:name="android.app.appfunctions.AppFunctionService" />
       </intent-filter>
     </service>
+    <!-- Another service with functions of its own: a call goes to the one that has the function. -->
+    <service
+        android:name=".TimesService"
+        android:exported="true"
+        android:permission="android.permission.BIND_APP_FUNCTION_SERVICE">
+      <property android:name="android.app.appfunctions.v2" android:value="times_service.xml" />
+      <intent-filter>
+        <action android:name="android.app.appfunctions.AppFunctionService" />
+      </intent-filter>
+    </service>
   </application>
 </manifest>

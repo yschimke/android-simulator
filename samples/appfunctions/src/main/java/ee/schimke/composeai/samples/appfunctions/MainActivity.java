@@ -42,6 +42,7 @@ public final class MainActivity extends Activity {
     button(all, "Find", this::find);
     button(all, "Enabled", this::enabled);
     button(all, "Add", () -> call(getPackageName(), "Sum#add", null));
+    button(all, "Multiply", () -> call(getPackageName(), "Times#multiply", null));
     button(all, "Unknown", () -> call(getPackageName(), "Sum#none", null));
     button(all, "Other app", () -> call("com.example.other", "Sum#add", null));
     button(all, "Cancel", this::cancel);
@@ -99,9 +100,9 @@ public final class MainActivity extends Activity {
         new OutcomeReceiver<>() {
           @Override
           public void onResult(ExecuteAppFunctionResponse response) {
-            long sum =
+            long value =
                 response.getResultDocument().getPropertyLong(ExecuteAppFunctionResponse.PROPERTY_RETURN_VALUE);
-            show("sum " + sum);
+            show("result " + value);
           }
 
           @Override

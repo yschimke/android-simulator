@@ -40,9 +40,10 @@ tap() {
 }
 
 shown ready 480
-tap Find 'found [Sum#add, Sum#slow]'
+tap Find 'found [Sum#add, Sum#slow, Times#multiply]'
 tap Enabled 'enabled false, then true'
-tap Add 'sum 42'
+tap Add 'result 42'
+tap Multiply 'result 80' # of the app's other service
 tap Unknown 'error 1003'
 tap 'Other app' 'error 1000' # ERROR_DENIED: it does not hold EXECUTE_APP_FUNCTIONS
 tap Cancel 'cancelled in the service'

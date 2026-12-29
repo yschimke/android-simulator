@@ -60,15 +60,15 @@ public final class AppFunctions {
             reply.send(failure(1000, "App Functions need the platform's AppFunctionService: --sdk 36"));
             return;
           }
+          String function = body.getString("function");
           ComponentName component;
           try {
-            component = service(app, app.getPackageName());
+            component = service(app, app.getPackageName(), function);
           } catch (IllegalStateException e) {
             // AppFunctionException.ERROR_FUNCTION_NOT_FOUND.
             reply.send(failure(1003, e.getMessage()));
             return;
           }
-          String function = body.getString("function");
           Api36.execute(
               Navigator.serviceFor(component),
               app.getPackageName(),

@@ -65,7 +65,7 @@ public class SimulatorShadowAppFunctionManager extends ShadowAppFunctionManager 
             () -> {
               try {
                 AppFunctions.Api36.execute(
-                    Navigator.serviceFor(AppFunctions.service(app, target)),
+                    Navigator.serviceFor(AppFunctions.service(app, target, function)),
                     target,
                     function,
                     params,
