@@ -37,6 +37,13 @@ internal interface AgloseApp : AutoCloseable {
   fun microphone(recording: (Boolean) -> Unit): AgloseMicrophone.Line =
     throw IOException("this app has no microphone")
 
+  /**
+   * Gives [heard] what the app does on its serial Bluetooth sockets, a line of apksim's
+   * `rfcommwatch` each, until closed.
+   */
+  fun rfcomm(heard: (String) -> Unit): AutoCloseable =
+    throw AgloseCommandFailed("this build of apksim has no classic Bluetooth devices")
+
   /** The app's process, which its log entries carry. */
   val pid: Long
 

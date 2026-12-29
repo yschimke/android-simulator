@@ -37,7 +37,6 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
       "accel" -> accel(request)
       "battery" -> battery(request)
       "rotary" -> rotary(request)
-      "bluetooth" -> bluetooth(request)
       "display" -> {
         request.string("cutout")?.let(::setCutout)
         display()
@@ -349,25 +348,6 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
     return buildJsonObject {
       put("delta", delta)
       put("count", count)
-    }
-  }
-
-  private fun bluetooth(request: JsonObject): JsonObject {
-    when (val op = request.string("op") ?: "status") {
-      "status" -> {}
-      "enable" -> act("bluetooth on")
-      "disable" -> act("bluetooth off")
-      else ->
-        throw IllegalArgumentException(
-          "bluetooth: the aglose backend's `op` is status, enable or disable, not $op",
-        )
-    }
-    // "on (STATE_ON, name ..., address ...)", or "none (no android.hardware.bluetooth)"
-    val state = act("bluetooth").substringBefore(' ')
-    return buildJsonObject {
-      put("present", state != "none")
-      put("enabled", state == "on")
-      if (state != "none") put("state", state)
     }
   }
 
@@ -685,7 +665,6 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
         "accel" to setOf("x", "y", "z"),
         "battery" to setOf("level", "plugged", "charging", "powerSave"),
         "rotary" to setOf("delta", "count", "intervalMs"),
-        "bluetooth" to setOf("op"),
         "display" to setOf("cutout"),
         "device" to setOf("value"),
         "fold" to setOf("value", "angle"),

@@ -317,8 +317,13 @@ val SimulatorSessionsTest by testSuite {
           engine("""{"genai":{"status":"available","rules":[{"match":"hi","reply":"hello"}]}}"""),
         )
         assertEquals(
-          null,
+          AppSimulatorAglose.ID,
           engine("""{"bluetooth":{"op":"connect","address":"00:11:22:33:44:55"}}"""),
+        )
+        assertEquals(
+          null,
+          engine("""{"bluetooth":{"op":"advertise","address":"00:11:22:33:44:55"}}"""),
+          "a BLE peripheral",
         )
         assertEquals(null, engine("""{"location":{"lat":1,"lng":2,"accuracy":3}}"""))
       }

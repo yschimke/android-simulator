@@ -1044,9 +1044,10 @@ class SimulatorSessions(
       fixture.commands().firstNotNullOfOrNull { (command, arguments) ->
         SimulatorBackends.lacks(default, command, arguments)
       }
+    val unanswered = responders?.lacks(default)
     return when {
       lacks != null -> "its fixture sets $lacks"
-      responders != null -> "it has responders"
+      unanswered != null -> "its responders need $unanswered"
       apks.any(SimulatorAppRegistry::hasNoCode) -> "it is a watch face without code"
       apks.all(SimulatorAppRegistry::hasNoScreen) -> "it has no activity to start"
       else -> null

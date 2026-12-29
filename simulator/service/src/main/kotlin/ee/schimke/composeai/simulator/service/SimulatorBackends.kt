@@ -41,6 +41,10 @@ object SimulatorBackends {
       AppSimulatorAglose.ID -> AppSimulatorAglose.lacks(command, arguments)
       else -> "`$command`"
     }
+
+  /** The events of [SimulatorResponders.EVENTS] that [backend] sends. */
+  fun events(backend: String): Set<String> =
+    if (backend == AppSimulatorAglose.ID) setOf("rfcomm") else emptySet()
 }
 
 /**

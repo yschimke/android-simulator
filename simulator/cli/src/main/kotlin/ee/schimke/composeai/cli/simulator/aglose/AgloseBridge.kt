@@ -234,6 +234,7 @@ internal class AgloseBridge(
       close()
       audio.close()
       microphone.close()
+      bluetooth.close()
     }
     return 0
   }
@@ -286,6 +287,7 @@ internal class AgloseBridge(
     size?.let(app::command)
     audio.started()
     microphone.started()
+    bluetooth.started()
     read(others.first).http.started(record)
     configured.apply(state)
     if (!waits) return
@@ -482,6 +484,7 @@ internal class AgloseBridge(
       in AgloseMedia.FIELDS -> media.handle(cmd, request)
       in AgloseAudio.FIELDS -> audio.handle(request)
       in AgloseMicrophone.FIELDS -> microphone.handle(request)
+      in AgloseBluetooth.FIELDS -> bluetooth.handle(request)
       in AgloseLifecycle.FIELDS -> lifecycle.handle(cmd, request)
       in AgloseSurfaces.FIELDS -> surfaces.handle(cmd, request)
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
@@ -554,6 +557,7 @@ internal class AgloseBridge(
   private val audio =
     AgloseAudio(soundMode, soundIsNative) { launched }.apply { soundFile?.let(::record) }
   private val microphone = AgloseMicrophone(hasMicrophone, ::emit) { launched }
+  private val bluetooth = AgloseBluetooth(::emit) { app }
   private val files = AgloseFiles { app }
   private val host = AgloseHost(files, ::emit) { app }
 
@@ -988,6 +992,7 @@ internal class AgloseBridge(
         AgloseMedia.FIELDS +
         AgloseAudio.FIELDS +
         AgloseMicrophone.FIELDS +
+        AgloseBluetooth.FIELDS +
         AgloseSurfaces.FIELDS +
         AgloseGoogle.FIELDS +
         AgloseGenAi.FIELDS +

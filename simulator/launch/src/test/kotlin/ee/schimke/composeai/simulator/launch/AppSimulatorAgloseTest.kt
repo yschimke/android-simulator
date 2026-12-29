@@ -9,6 +9,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 val AppSimulatorAgloseTest by testSuite {
   testFixture { AppSimulatorAgloseFixture() } closeWith
@@ -79,7 +80,11 @@ val AppSimulatorAgloseTest by testSuite {
         assertNull(lacks("genai", "status", "rules"))
         // The app's own model server is not reached from here.
         assertEquals("`endpoint` in `genai`", lacks("genai", "status", "endpoint"))
-        assertEquals("`bluetooth`", lacks("bluetooth", "op"))
+        assertEquals("`gps`", lacks("gps", "op"))
+        fun bluetooth(op: String) =
+          AppSimulatorAglose.lacks("bluetooth", JsonObject(mapOf("op" to JsonPrimitive(op))))
+        assertNull(bluetooth("connect"))
+        assertEquals("`advertise` in `bluetooth`", bluetooth("advertise"), "a BLE peripheral")
       }
 
       test("one app on one device it can be") {

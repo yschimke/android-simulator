@@ -385,7 +385,10 @@ error here too.
   device shell, which has no pipes and fewer commands than ours), `battery` (`level`, `plugged` or `charging`, `powerSave`), `health`
   (`steps`, and on a watch `heartRate` and `stepGoal`), `weather` (on a watch; not `isDay` or the
   texts, and `hours` and `days` join those set before), `accel` (all of `x`, `y`, `z`), `bluetooth`
-  (`status`, `enable`, `disable`), `timezone`, `clipboard`, and `ambient` on a watch (not `op`, and
+  (`status`, `enable`, `disable`, and [audio](#network-wi-fi-and-bluetooth) and serial devices with
+  `connect`, `disconnect`, `remove`, `battery`, `rfcomm` and `rfcommClose`, with their events; no BLE
+  peripherals, discovery, `deviceClass` or `request`. After the end of a serial socket the app's read
+  throws, or is -1 for an app that targets Android 17), `timezone`, `clipboard`, and `ambient` on a watch (not `op`, and
   only for an app that uses ambient mode through the Wear shared library).
 - A watch's Health Services, `whs`: `status`, `exerciseUpdate`, `metrics`, `availability`
   (`HEART_RATE_BPM` or `LOCATION`), `autoPause`, `autoResume`, `endExercise` (the `AUTO_END_` reasons

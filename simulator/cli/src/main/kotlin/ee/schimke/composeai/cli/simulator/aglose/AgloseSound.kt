@@ -10,9 +10,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * apksim's `audiowatch` and `micwatch`: a connection each, on which what the app plays, or that it
- * records, is a line. The client we are built with has no call for them, so this makes the
- * connections itself.
+ * apksim's `audiowatch`, `micwatch` and `rfcommwatch`: a connection each, on which what the app
+ * plays, that it records, or what it does on its Bluetooth sockets, is a line. The client we are
+ * built with has no call for them, so this makes the connections itself.
  */
 internal class AgloseSound {
   /** The client's own folder for the launch, which has the control channel's token. */
@@ -47,6 +47,9 @@ internal class AgloseSound {
       override fun close() = socket.close()
     }
   }
+
+  /** apksim's `rfcommwatch`: what the app does on its serial Bluetooth sockets. */
+  fun rfcomm(heard: (String) -> Unit): AutoCloseable = connect("rfcommwatch", heard)
 
   /**
    * A connection of its own that becomes [feed]; [each] gets its lines on a thread, until closed.

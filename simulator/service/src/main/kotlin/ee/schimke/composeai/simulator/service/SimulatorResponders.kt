@@ -278,6 +278,17 @@ object SimulatorResponders {
     private val fired = HashSet<Int>()
     private val firings = ArrayDeque<Long>()
 
+    /** What [backend] lacks for the rules: an event that it never sends, or a step. Or null. */
+    fun lacks(backend: String): String? = rules.firstNotNullOfOrNull { rule ->
+      if (rule.on.event !in SimulatorBackends.events(backend)) "`${rule.on.event}` events"
+      else
+        rule.sends
+          .flatMap { it.byDevice.values }
+          .firstNotNullOfOrNull {
+            SimulatorBackends.lacks(backend, it.cmd, JsonObject(it.command - "cmd" - "device"))
+          }
+    }
+
     data class Firing(
       val rule: Int,
       val delayMs: Long,

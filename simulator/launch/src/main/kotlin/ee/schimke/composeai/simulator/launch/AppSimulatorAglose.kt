@@ -2,6 +2,8 @@ package ee.schimke.composeai.simulator.launch
 
 import java.io.File
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * One app on one device run by [aglose's apksim](https://github.com/aglose/apksim), in a jail:
@@ -36,6 +38,9 @@ public object AppSimulatorAglose {
   public val SETS: Map<String, Set<String>> =
     mapOf(
       "battery" to setOf("level", "plugged", "charging", "powerSave"),
+      "bluetooth" to
+        setOf("op", "address", "name", "profiles", "uuids", "rfcomm", "battery", "level") +
+          setOf("socket", "value"),
       "clipboard" to setOf("text"),
       "fontScale" to setOf("value"),
       "genai" to
@@ -55,8 +60,18 @@ public object AppSimulatorAglose {
   public fun lacks(command: String, arguments: JsonObject): String? {
     val takes = SETS[command] ?: return "`$command`"
     val others = arguments.keys - takes
-    return if (others.isEmpty()) null else "`${others.min()}` in `$command`"
+    if (others.isNotEmpty()) return "`${others.min()}` in `$command`"
+    val op = (arguments["op"] as? JsonPrimitive)?.contentOrNull ?: return null
+    return if (OPS[command]?.contains(op) == false) "`$op` in `$command`" else null
   }
+
+  /** Of a command with an `op`, those apksim has: a connected device, not a BLE peripheral. */
+  private val OPS: Map<String, Set<String>> =
+    mapOf(
+      "bluetooth" to
+        setOf("status", "enable", "disable", "connect", "disconnect", "remove", "battery") +
+          setOf("rfcomm", "rfcommClose"),
+    )
 
   /** The bridge's own heap: it relays, and reads the app's log and its traffic. */
   private const val BRIDGE_HEAP = "192m"

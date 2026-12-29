@@ -287,7 +287,8 @@ another (`"backend": "aglose"`, in a project's config too) or, for the apps that
 `SIM_DEFAULT_BACKEND` does. Such a session still runs on this simulator where the default cannot run
 it, or would leave out something the app was set up with: an embed, a phone and watch pair, a device
 started later, a handoff, an adb device, kept app data, another API level, a device it cannot be, a
-`fixture` with a command or an argument that apksim lacks (`bluetooth`), `responders`, `httpProxy` or
+`fixture` with a command or an argument that apksim lacks (`bluetooth` with a BLE peripheral), `responders` other than
+those that answer serial Bluetooth sockets (`rfcomm` events) with such commands, `httpProxy` or
 `proxyCaPem`, a face without code, an app with no activity to start, or a backend that is unavailable.
 `sim-web` logs which and why, and the start's answer names the `backend` that runs. `"backend":
 "simulator"` asks for this simulator, in a start or in an app's config. With a default set, the page has

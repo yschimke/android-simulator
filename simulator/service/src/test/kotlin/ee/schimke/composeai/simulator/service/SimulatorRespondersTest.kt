@@ -39,6 +39,21 @@ val SimulatorRespondersTest by testSuite {
         }
       }
 
+      test("rules that apksim cannot play are known before a session") {
+        fun lacks(rules: String) = engine(rules).lacks("aglose")
+        val rfcomm =
+          """[{"on": {"event": "rfcomm", "op": "write", "address": "00:11:22:33:44:55"},
+             "send": [{"cmd": "bluetooth", "op": "rfcomm", "address": "00:11:22:33:44:55",
+                       "value": "00"}]}]"""
+        assertNull(lacks(rfcomm))
+        assertEquals("`gatt` events", lacks(hrm))
+        assertEquals(
+          "`notify` in `bluetooth`",
+          lacks(rfcomm.replace("\"rfcomm\", \"address\"", "\"notify\", \"address\"")),
+        )
+        assertEquals("`rfcomm` events", engine(rfcomm).lacks("another"))
+      }
+
       test("headphones answer an AT command by prefix, on the device it came from") {
         val engine =
           engine(
