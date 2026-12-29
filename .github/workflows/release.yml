@@ -412,11 +412,11 @@ jobs:
       - name: Publish the draft GitHub release
         run: gh release edit "${{ needs.release-please.outputs.publish_tag }}" --draft=false --latest
 
-      # Tells yschimke/preview-coo-ee's track-simulator-service.yml that this release's
-      # simulator-service is out, so its pin pull request opens now rather than on its next
-      # scheduled run. Needs PREVIEW_COO_EE_DISPATCH_TOKEN (a fine-grained token on that repository
-      # alone, with Contents: read and write, which repository dispatches require); without it, the
-      # schedule still finds the release.
+      # Starts yschimke/preview-coo-ee's track-simulator-service.yml for this release, so its pin pull
+      # request opens now rather than on its next scheduled run. PREVIEW_COO_EE_DISPATCH_TOKEN is a
+      # fine-grained token on that repository alone, with Actions: read and write and nothing else: it
+      # can start a workflow there but not change code, and main there deploys to a server. The release
+      # is already public here, so a failure is only a warning: the schedule still finds it.
       - name: Tell preview-coo-ee the simulator service is released
         env:
           DISPATCH_TOKEN: ${{ secrets.PREVIEW_COO_EE_DISPATCH_TOKEN }}
@@ -427,9 +427,10 @@ jobs:
             echo "::notice::PREVIEW_COO_EE_DISPATCH_TOKEN is not set; preview-coo-ee's scheduled run will pin ${TAG}"
             exit 0
           fi
-          GH_TOKEN="$DISPATCH_TOKEN" gh api repos/yschimke/preview-coo-ee/dispatches \
-            -f event_type=simulator-service-released \
-            -f "client_payload[version]=${TAG#v}"
+          GH_TOKEN="$DISPATCH_TOKEN" gh api \
+            repos/yschimke/preview-coo-ee/actions/workflows/track-simulator-service.yml/dispatches \
+            -f ref=main -f "inputs[version]=${TAG#v}" ||
+            echo "::warning::could not start preview-coo-ee's update (does the token have Actions: write?); its scheduled run will pin ${TAG}"
 
   arch-packages:
     # android-simulator-bin for the pacman repository (and the AUR when AUR_PUBLISH is 'true'),
