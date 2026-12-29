@@ -85,6 +85,14 @@ val AppSimulatorAgloseTest by testSuite {
           AppSimulatorAglose.lacks("bluetooth", JsonObject(mapOf("op" to JsonPrimitive(op))))
         assertNull(bluetooth("connect"))
         assertEquals("`advertise` in `bluetooth`", bluetooth("advertise"), "a BLE peripheral")
+        fun network(vararg arguments: Pair<String, JsonPrimitive>) =
+          AppSimulatorAglose.lacks("network", JsonObject(mapOf(*arguments)))
+        assertNull(network("mode" to JsonPrimitive("cellular"), "kbps" to JsonPrimitive(100)))
+        assertEquals("`vpn` in `network`", network("mode" to JsonPrimitive("vpn")))
+        assertEquals(
+          "`kbps` of an offline `network`",
+          network("mode" to JsonPrimitive("offline"), "kbps" to JsonPrimitive(100)),
+        )
       }
 
       test("one app on one device it can be") {

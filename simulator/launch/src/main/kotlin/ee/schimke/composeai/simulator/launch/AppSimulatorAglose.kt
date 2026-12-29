@@ -61,16 +61,22 @@ public object AppSimulatorAglose {
     val takes = SETS[command] ?: return "`$command`"
     val others = arguments.keys - takes
     if (others.isNotEmpty()) return "`${others.min()}` in `$command`"
-    val op = (arguments["op"] as? JsonPrimitive)?.contentOrNull ?: return null
-    return if (OPS[command]?.contains(op) == false) "`$op` in `$command`" else null
+    val (argument, values) = VALUES[command] ?: return null
+    val value = (arguments[argument] as? JsonPrimitive)?.contentOrNull ?: return null
+    if (value !in values) return "`$value` in `$command`"
+    val slowed = arguments.keys.firstOrNull { it == "latencyMs" || it == "kbps" }
+    return if (value == "offline" && slowed != null) "`$slowed` of an offline `$command`" else null
   }
 
-  /** Of a command with an `op`, those apksim has: a connected device, not a BLE peripheral. */
-  private val OPS: Map<String, Set<String>> =
+  /** The argument of a command that apksim takes only these values of. */
+  private val VALUES: Map<String, Pair<String, Set<String>>> =
     mapOf(
+      // A connected device, not a BLE peripheral.
       "bluetooth" to
-        setOf("status", "enable", "disable", "connect", "disconnect", "remove", "battery") +
-          setOf("rfcomm", "rfcommClose"),
+        ("op" to
+          setOf("status", "enable", "disable", "connect", "disconnect", "remove", "battery") +
+            setOf("rfcomm", "rfcommClose")),
+      "network" to ("mode" to NETWORKS),
     )
 
   /** The bridge's own heap: it relays, and reads the app's log and its traffic. */

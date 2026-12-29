@@ -13,8 +13,10 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.SigningInfo;
 import android.os.CancellationSignal;
+import android.os.Handler;
 import android.os.IBinder;
 import android.os.ICancellationSignal;
+import android.os.Looper;
 import android.os.OutcomeReceiver;
 import android.os.RemoteException;
 import ee.schimke.composeai.simulator.AppFunctions;
@@ -22,6 +24,8 @@ import java.util.concurrent.Executor;
 
 /** One call of a function: the app's {@code AppFunctionService} is bound for it, as the system does. */
 final class FunctionCall implements ServiceConnection {
+  private static final long CANCELLATION_TIMEOUT_MS = 5_000;
+
   private final Application app;
   private final ExecuteAppFunctionRequest request;
   private final Executor executor;
@@ -44,7 +48,7 @@ final class FunctionCall implements ServiceConnection {
   void start(CancellationSignal signal) {
     cancelled = signal;
     try {
-      ComponentName service = AppFunctions.service(app, app.getPackageName());
+      ComponentName service = AppFunctions.service(app, app.getPackageName(), request.getFunctionIdentifier());
       synchronized (this) {
         bound = app.bindService(new Intent().setComponent(service), this, Context.BIND_AUTO_CREATE);
       }
@@ -115,6 +119,8 @@ final class FunctionCall implements ServiceConnection {
         } catch (RemoteException e) {
           // The service is gone, and so is what it was doing.
         }
+        // One that stops without a word is let go of, and its caller hears no more, as on a device.
+        new Handler(Looper.getMainLooper()).postDelayed(() -> finish(() -> {}), CANCELLATION_TIMEOUT_MS);
       });
     }
   }
