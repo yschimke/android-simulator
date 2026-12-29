@@ -89,6 +89,8 @@ val fetchPluginApi =
         "BoundServiceHandler",
         "CommandHandler",
         "PluginContext",
+        "PortablePlugin",
+        "PortableRegistry",
         "TileRenderer",
       ),
     )
