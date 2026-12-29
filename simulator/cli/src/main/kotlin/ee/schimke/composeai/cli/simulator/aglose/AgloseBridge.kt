@@ -485,6 +485,7 @@ internal class AgloseBridge(
       in AgloseLifecycle.FIELDS -> lifecycle.handle(cmd, request)
       in AgloseSurfaces.FIELDS -> surfaces.handle(cmd, request)
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
+      in AgloseGenAi.FIELDS -> model.handle(request)
       in AgloseHttp.FIELDS -> read(others.current(request)).http.handle(request)
       in AgloseFiles.FIELDS -> files.handle(request)
       in AglosePrivacy.FIELDS -> privacy.handle(request)
@@ -545,6 +546,7 @@ internal class AgloseBridge(
   private val watch = AgloseWatch(home.takeIf { launcher && !kept }) { app }
   private val face = AgloseFace({ app })
   private val google = AgloseGoogle(playServices) { app }
+  private val model = AgloseGenAi(playServices, ::emit) { app }
   private val device = AgloseDevice(watch) { app }
   private val shell = AgloseShell(watch) { app }
   private val health = AgloseHealth { app }
@@ -555,8 +557,8 @@ internal class AgloseBridge(
   private val files = AgloseFiles { app }
   private val host = AgloseHost(files, ::emit) { app }
 
-  /** Whether [line], which apksim printed, was an event for the desktop shell. */
-  fun heard(line: String): Boolean = hostEvents && host.heard(line)
+  /** Whether [line], which apksim printed, was an event of a plugin's. */
+  fun heard(line: String): Boolean = (hostEvents && host.heard(line)) || model.heard(line)
 
   private val privacy =
     AglosePrivacy(canaries, ownPlace, ::emit, { read(others.first).http }, files, { apk }) {
@@ -988,6 +990,7 @@ internal class AgloseBridge(
         AgloseMicrophone.FIELDS +
         AgloseSurfaces.FIELDS +
         AgloseGoogle.FIELDS +
+        AgloseGenAi.FIELDS +
         AgloseHttp.FIELDS +
         AgloseFiles.FIELDS +
         AglosePrivacy.FIELDS +
@@ -1153,8 +1156,13 @@ internal class AgloseBridge(
           listOf(NO_ACTIVITY).filter { it in rest || "--watchface" in rest || CAR in rest } +
           listOf("--launcher", GLASSES).filter { it in rest } +
           listOf(AgloseGoogle.WEARABLE).filter { playServices && takes(launcher, it) } +
-          (if (playServices) listOf(PLUGIN, plugin(AgloseGoogle.PLUGIN).path) else emptyList()) +
+          (if (playServices)
+            listOf(PLUGIN, plugin(AgloseGoogle.PLUGIN).path) + AgloseGenAi.options(state)
+          else emptyList()) +
           (if (AgloseData.available(launcher)) listOf(PLUGIN, plugin("app-data").path)
+          else emptyList()) +
+          (if (ApkFormFactor.inspect(apk).hasAppFunctions)
+            listOf(PLUGIN, plugin("app-functions").path)
           else emptyList()) +
           // `theme`, `leaks` and `strictMode`. A plugin makes a start cold, as the Play services
           // do.
@@ -1236,7 +1244,7 @@ internal class AgloseBridge(
           canaries = marked,
           ownPlace = marked && "--location" in rest,
           apk = apk,
-          state = state,
+          state = if (playServices) state.filterNot(AgloseGenAi::isModel) else state,
           activity = value("--activity"),
           holds = CAR !in rest && "--watchface" !in rest && "--launcher" !in rest,
           hostEvents = AgloseHost.FLAG in rest,

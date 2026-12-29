@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<appfunctions>
+  <appfunction>
+    <id>Sum#add</id>
+    <enabledByDefault>true</enabledByDefault>
+    <description>Adds a to b.</description>
+    <parameters>
+      <dataTypeMetadata><id></id><isNullable>false</isNullable><type>6</type></dataTypeMetadata>
+      <id></id><isRequired>true</isRequired><name>a</name>
+    </parameters>
+    <parameters>
+      <dataTypeMetadata><id></id><isNullable>false</isNullable><type>6</type></dataTypeMetadata>
+      <id></id><isRequired>true</isRequired><name>b</name>
+    </parameters>
+    <response><id></id><valueType><id></id><isNullable>false</isNullable><type>6</type></valueType></response>
+    <functionId>Sum#add</functionId>
+  </appfunction>
+  <appfunction>
+    <id>Sum#slow</id>
+    <enabledByDefault>false</enabledByDefault>
+    <description>Never answers.</description>
+    <response><id></id><valueType><id></id><isNullable>false</isNullable><type>0</type></valueType></response>
+    <functionId>Sum#slow</functionId>
+  </appfunction>
+</appfunctions>

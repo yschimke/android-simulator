@@ -646,14 +646,14 @@ class SimulatorSessions(
     kind: Kind,
     setups: Map<SimulatorDevice, SimulatorDeviceSetup>,
     afresh: Boolean,
-    needsSimulator: () -> String?,
+    needsSimulator: (default: String) -> String?,
   ): String? {
     if (asked != null) return asked.takeIf { it != SimulatorBackends.SIMULATOR }
     val default =
       (configured ?: defaultBackend)?.takeIf { it != SimulatorBackends.SIMULATOR } ?: return null
     val why =
       when (val refused = refusedBackend(default, mode, kind, setups, afresh)) {
-        null -> needsSimulator()
+        null -> needsSimulator(default)
         is Started.Invalid -> refused.reason
         is Started.Unavailable -> refused.reason
         else -> "$refused"
@@ -775,11 +775,11 @@ class SimulatorSessions(
     }
     val afresh = !adb && deferred.isEmpty() && resume.isEmpty()
     val engine =
-      backendOf(backend, app.config.backend, appId, mode, kind, setups, afresh) {
+      backendOf(backend, app.config.backend, appId, mode, kind, setups, afresh) { default ->
         when {
           keepAs != null -> "its data is kept"
           app.config.httpProxy != null || app.config.proxyCaPem != null -> "it has its own proxy"
-          else -> needsSimulator(fixture, responders, apks.values)
+          else -> needsSimulator(default, fixture, responders, apks.values)
         }
       }
     refusedBackend(engine, mode, kind, setups, afresh)?.let {
@@ -946,7 +946,8 @@ class SimulatorSessions(
     }
     val engine =
       backendOf(backend, project.backend, appId, mode, Kind.PAGE, setups, deferred.isEmpty()) {
-        needsSimulator(fixture, responders, apks.values)
+        default ->
+        needsSimulator(default, fixture, responders, apks.values)
       }
     refusedBackend(engine, mode, Kind.PAGE, setups, deferred.isEmpty())?.let {
       return it
@@ -1030,21 +1031,27 @@ class SimulatorSessions(
   }
 
   /**
-   * Why an app set up like this is the simulator's where no backend was asked for: what another
+   * Why an app set up like this is the simulator's where no backend was asked for: what [default]
    * would leave out without a word.
    */
   private fun needsSimulator(
+    default: String,
     fixture: SimulatorFixture.Parsed.Ok,
     responders: SimulatorResponders.Engine?,
     apks: Collection<File>,
-  ): String? =
-    when {
-      fixture.launchState != null || fixture.steps.isNotEmpty() || responders != null ->
-        "it starts with a fixture"
+  ): String? {
+    val lacks =
+      fixture.commands().firstNotNullOfOrNull { (command, arguments) ->
+        SimulatorBackends.lacks(default, command, arguments)
+      }
+    return when {
+      lacks != null -> "its fixture sets $lacks"
+      responders != null -> "it has responders"
       apks.any(SimulatorAppRegistry::hasNoCode) -> "it is a watch face without code"
       apks.all(SimulatorAppRegistry::hasNoScreen) -> "it has no activity to start"
       else -> null
     }
+  }
 
   /** Sessions one owner may hold: a guest one. */
   private fun perOwner(guest: Boolean): Int = if (guest) 1 else capacity.maxPerOwner

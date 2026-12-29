@@ -29,6 +29,35 @@ public object AppSimulatorAglose {
   /** The networks `--backend aglose` starts on. */
   private val NETWORKS = setOf("wifi", "cellular", "offline")
 
+  /**
+   * The control commands that set a device up as an app expects it, and the arguments that apksim
+   * takes of each: `AgloseBridge.FIELDS`, in the CLI's module, says it of a running one.
+   */
+  public val SETS: Map<String, Set<String>> =
+    mapOf(
+      "battery" to setOf("level", "plugged", "charging", "powerSave"),
+      "clipboard" to setOf("text"),
+      "fontScale" to setOf("value"),
+      "genai" to
+        setOf("status", "downloadOutcome", "modelName", "tokenLimit", "tokensPerSecond") +
+          setOf("replies", "rules"),
+      "location" to setOf("lat", "lng"),
+      "network" to setOf("mode", "wifi", "data", "latencyMs", "kbps"),
+      "permissions" to setOf("policy", "grant", "deny", "reset"),
+      "qualifiers" to setOf("value"),
+      "timezone" to setOf("value"),
+    )
+
+  /**
+   * What apksim lacks of [command] with [arguments], one that sets a device up, before there is a
+   * session to ask; null when it has it all.
+   */
+  public fun lacks(command: String, arguments: JsonObject): String? {
+    val takes = SETS[command] ?: return "`$command`"
+    val others = arguments.keys - takes
+    return if (others.isEmpty()) null else "`${others.min()}` in `$command`"
+  }
+
   /** The bridge's own heap: it relays, and reads the app's log and its traffic. */
   private const val BRIDGE_HEAP = "192m"
 
@@ -82,6 +111,10 @@ public object AppSimulatorAglose {
                 (app.device == AppSimulatorDevice.WATCH ||
                   app.device == AppSimulatorDevice.PHONE && hasHomeScreen(launcher(apksim))),
             proxySocket = place.proxySocket,
+            state =
+              launch.state?.let { state ->
+                File(place.home, "state.json").apply { writeText(state.toString()) }
+              },
           ),
         reads = setOf(apksim),
       )
@@ -101,6 +134,7 @@ public object AppSimulatorAglose {
     network: String?,
     systemUi: Boolean,
     proxySocket: String?,
+    state: File? = null,
   ): List<String> = buildList {
     add("/usr/bin/env")
     // AgloseBridge.LAUNCHER_ENV, in the CLI's module.
@@ -109,6 +143,7 @@ public object AppSimulatorAglose {
     addAll(AppSimulatorBridge.jvm(java, BRIDGE_HEAP, cliJars, home, tmp, proxySocket))
     addAll(listOf(apk.path, "--backend", ID, "--control", "stdio", "--headless", "--relaunch"))
     if (systemUi) add("--launcher")
+    state?.let { addAll(listOf("--state", it.path)) }
     addAll(listOf("--form-factor", device.formFactor))
     // Its other kinds of network (a VPN, a captive portal) apksim does not start on: Wi-Fi there.
     network?.let { addAll(listOf("--network", if (it in NETWORKS) it else "wifi")) }

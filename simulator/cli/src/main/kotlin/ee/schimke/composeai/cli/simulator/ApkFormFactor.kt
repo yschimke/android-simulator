@@ -103,6 +103,8 @@ internal enum class ApkFormFactor(
      * face and in its carousel at launch, so a launch with any has that system UI.
      */
     val hasWearSurfaces: Boolean = false,
+    /** Whether it declares App Functions, which an agent, the app's own too, finds and calls. */
+    val hasAppFunctions: Boolean = false,
   )
 
   companion object {
@@ -166,7 +168,7 @@ internal enum class ApkFormFactor(
           return it
         }
       }
-      return decode(FileFacts.remember(apk, "form-factor-8") { encode(inspectNow(apk)) })
+      return decode(FileFacts.remember(apk, "form-factor-9") { encode(inspectNow(apk)) })
         ?: inspectNow(apk)
     }
 
@@ -179,6 +181,7 @@ internal enum class ApkFormFactor(
           detected.minSdkVersion?.let { "minSdk=$it" },
           "pushClient=${detected.isWatchFacePushClient}",
           "wearSurfaces=${detected.hasWearSurfaces}",
+          "appFunctions=${detected.hasAppFunctions}",
         )
         .joinToString("\t")
 
@@ -201,6 +204,7 @@ internal enum class ApkFormFactor(
         minSdkVersion = fields["minSdk"]?.toIntOrNull(),
         isWatchFacePushClient = fields["pushClient"] == "true",
         hasWearSurfaces = fields["wearSurfaces"] == "true",
+        hasAppFunctions = fields["appFunctions"] == "true",
       )
     }
 
@@ -225,6 +229,7 @@ internal enum class ApkFormFactor(
           minSdkVersion = signals.minSdkVersion,
           isWatchFacePushClient = isPushClient,
           hasWearSurfaces = hasWearSurfaces(signals),
+          hasAppFunctions = signals.components.any { APP_FUNCTION_SERVICE in it.actions },
         )
       }
     }
@@ -309,6 +314,8 @@ internal enum class ApkFormFactor(
 
     const val WATCH_FEATURE = "android.hardware.type.watch"
     const val WATCH_FACE_FORMAT_PROPERTY = "com.google.wear.watchface.format.version"
+    private const val APP_FUNCTION_SERVICE = "android.app.appfunctions.AppFunctionService"
+
     /**
      * A complication data source's and a Wear Widget's service actions (Glance Wear's widget
      * service also answers the tile action, which alone does not count: a tile stays on the

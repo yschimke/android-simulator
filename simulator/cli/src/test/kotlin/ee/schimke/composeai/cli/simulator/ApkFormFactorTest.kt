@@ -217,6 +217,12 @@ val ApkFormFactorTest by testSuite {
     )
   }
 
+  test("whether an app has App Functions is kept with the rest") {
+    val detected = ApkFormFactor.Detected(ApkFormFactor.PHONE, null, hasAppFunctions = true)
+    assertEquals(detected, ApkFormFactor.decode(ApkFormFactor.encode(detected)))
+    assertFalse(ApkFormFactor.decode("formFactor=phone\twff=false")!!.hasAppFunctions)
+  }
+
   test("glimmer and xr displays are the emulators'") {
     // The AI glasses emulator's projected display, as a projected activity's configuration reads
     // it: sw394dp w450dp h394dp 160dpi smll land night finger dpad.

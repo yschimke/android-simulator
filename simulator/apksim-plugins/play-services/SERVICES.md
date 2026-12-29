@@ -404,3 +404,22 @@ is used: what is there is what the `matter` and `thread` commands say.
 - **Not done:** a Matter device that answers (an app's own controller finds nobody at the address), the Home
   APIs (structures and automations, another library), the half sheet that offers a device found nearby, an
   instance's DNS-SD services seen by `NsdManager`.
+
+## The on-device model (AICore)
+
+`com.google.mlkit:genai-prompt`, and `genai-agent` on top of it, with the simulator's own model
+(`simulator/mlkit-genai`) behind AICore's service. What a prompt is answered with is in
+[docs/SIMULATOR.md](../../../docs/SIMULATOR.md#on-device-model-gemini-nano).
+
+- **Scope:** the feature's status and download, the model's name and token limit, counting tokens, and answers whole
+  or in pieces, with system prompts, pictures, function calls and their results. Both clients work, the one with
+  coroutines and the one with futures.
+- **The `genai` command** takes the arguments of `android-simulator`'s own, as JSON in Base64 (a control command is
+  one line), and answers with its result. A prompt that waits for an answer, and one the app gave up on, is a line on
+  apksim's output that begins with `[genai] `.
+- **From the first line:** an app may ask once, as it starts. `--plugin-opt play-services.state=FILE` names a
+  `--state` document, whose `genai` section is in place before the app is. Each test of a run starts from it.
+- **Read from the client:** the numbers of the calls and the fields are genai-prompt 1.0.0's. Two are guesses at what
+  a real AICore says: its package's version code (500000; the client wants 457627 for system prompts) and its services'
+  interface version (100). The Agent API also asks `IAICoreService` call 39, which is not answered; it goes on without.
+- **Not done:** structured output, context caches, thinking, and ML Kit's other GenAI APIs (summarization and so on).

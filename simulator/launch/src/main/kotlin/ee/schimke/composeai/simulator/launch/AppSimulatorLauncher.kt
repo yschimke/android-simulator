@@ -165,6 +165,11 @@ public data class AppSimulatorLaunch(
    * it, before its `Application` is created; the jail reads it.
    */
   public val restoreData: Map<AppSimulatorDevice, File> = emptyMap(),
+  /**
+   * `--state` for [AppSimulatorAglose]: control commands' arguments by command, in place before the
+   * app's first screen. The simulator takes it as [SimulatorJvm.PROPERTY_STATE] in [properties].
+   */
+  public val state: JsonObject? = null,
 ) {
   init {
     require(deferred.all { it in apks }) { "deferred ${deferred - apks.keys} has no entry in apks" }
@@ -182,6 +187,45 @@ public data class AppSimulatorLaunch(
       "restoreData ${restoreData.keys - apks.keys} has no apk"
     }
   }
+
+  /** The launch as it was before [state]: kept for binary compatibility. */
+  @Deprecated("Kept for binary compatibility", level = DeprecationLevel.HIDDEN)
+  public constructor(
+    apks: Map<AppSimulatorDevice, File>,
+    network: String?,
+    launcher: Boolean,
+    maxHeap: String?,
+    sdk: Int,
+    properties: Map<String, String>,
+    installs: Map<AppSimulatorDevice, List<File>>,
+    lazyInstalls: Boolean,
+    oneProcess: Boolean,
+    webview: String?,
+    maxProcesses: Int,
+    plugins: List<File>,
+    dwfRuntime: File?,
+    setups: Map<AppSimulatorDevice, AppSimulatorDeviceSetup>,
+    deferred: Set<AppSimulatorDevice>,
+    restoreData: Map<AppSimulatorDevice, File>,
+  ) : this(
+    apks,
+    network,
+    launcher,
+    maxHeap,
+    sdk,
+    properties,
+    installs,
+    lazyInstalls,
+    oneProcess,
+    webview,
+    maxProcesses,
+    plugins,
+    dwfRuntime,
+    setups,
+    deferred,
+    restoreData,
+    null,
+  )
 
   /** The launch as it was before [restoreData]: kept for binary compatibility. */
   @Deprecated("Kept for binary compatibility", level = DeprecationLevel.HIDDEN)

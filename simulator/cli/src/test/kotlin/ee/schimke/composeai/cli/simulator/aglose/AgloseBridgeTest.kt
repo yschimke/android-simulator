@@ -2,6 +2,7 @@ package ee.schimke.composeai.cli.simulator.aglose
 
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.cli.simulator.desktop.FrameReader
+import ee.schimke.composeai.simulator.launch.AppSimulatorAglose
 import ee.schimke.composeai.simulator.scenario.ScenarioPhoneSteps
 import java.awt.Color
 import java.io.ByteArrayOutputStream
@@ -19,6 +20,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -1509,6 +1511,30 @@ val AgloseBridgeTest by testSuite {
           googleError("""{"cmd":"blockstore","action":"put","value":"a\nb"}"""),
           "one line",
         )
+      }
+
+      test("the on-device model is the simulator's, through the plugin") {
+        withGoogle.start(fresh = true)
+        val app = google.single()
+        app.onCommand = { """{"status":"available"}""".takeIf { _ -> it.startsWith("genai ") } }
+        assertEquals(
+          """{"status":"available"}""",
+          googleResult("""{"cmd":"genai","status":"available","rules":[]}""").toString(),
+        )
+        val sent = String(Base64.getDecoder().decode(app.sent.last().removePrefix("genai ")))
+        assertEquals("""{"status":"available","rules":[]}""", sent)
+        assertTrue("`voice` in `genai`" in googleError("""{"cmd":"genai","voice":"x"}"""))
+        // Its events come as lines of apksim's own log, where an app can print too.
+        assertTrue(withGoogle.heard("""[genai] {"event":"genai","op":"request","promptId":1}"""))
+        assertFalse(withGoogle.heard("""[genai] {"event":"exit"}"""))
+        assertFalse(withGoogle.heard("[genai] hello"))
+        assertTrue("Play services" in error("""{"cmd":"genai","status":"available"}"""))
+      }
+
+      test("what a server knows apksim to set up, the bridge takes") {
+        for ((command, arguments) in AppSimulatorAglose.SETS) {
+          assertNull(AgloseBridge.missing(command, arguments), command)
+        }
       }
 
       test("the device's Google accounts") {

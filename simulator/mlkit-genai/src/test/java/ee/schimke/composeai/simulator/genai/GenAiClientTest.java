@@ -435,4 +435,14 @@ public class GenAiClientTest {
     assertEquals("Two pieces", text(responses));
     assertTrue(responses.size() >= 2);
   }
+
+  @Test
+  public void aPromptIsCountedByItsText() throws Exception {
+    assertEquals(
+        5,
+        OnDeviceModel.promptTokens(
+            new JSONObject(
+                "{messages: [{role: system, content: 'Be brief'}, {role: assistant, content: null},"
+                    + " {role: user, content: [{type: text, text: '123456789'}]}]}")));
+  }
 }

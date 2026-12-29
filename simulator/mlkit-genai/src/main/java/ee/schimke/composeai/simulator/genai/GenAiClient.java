@@ -1,8 +1,6 @@
 package ee.schimke.composeai.simulator.genai;
 
 import android.graphics.Bitmap;
-import android.util.Base64;
-import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -30,12 +28,6 @@ import org.json.JSONObject;
 public final class GenAiClient {
   private static final String PROMPT = "com.google.mlkit.genai.prompt.";
   private static final String COMMON = "com.google.mlkit.genai.common.";
-  private static final long MODEL_BYTES = 3_000_000_000L;
-
-  /** {@code FunctionType}'s values, as JSON Schema names them. */
-  private static final String[] SCHEMA_TYPES = {
-    null, "string", "number", "integer", "boolean", "array", "object", "null"
-  };
 
   private final ClassLoader loader;
   private final OnDeviceModel engine;
@@ -135,8 +127,8 @@ public final class GenAiClient {
         () -> {
           try {
             String status = COMMON + "DownloadStatus$";
-            out.put(newInstance(status + "DownloadStarted", MODEL_BYTES));
-            out.put(newInstance(status + "DownloadProgress", MODEL_BYTES / 2));
+            out.put(newInstance(status + "DownloadStarted", ChatRequests.MODEL_BYTES));
+            out.put(newInstance(status + "DownloadProgress", ChatRequests.MODEL_BYTES / 2));
             if (engine.finishDownload()) {
               out.put(load(status + "DownloadCompleted").getField("INSTANCE").get(null));
             } else {
@@ -336,14 +328,14 @@ public final class GenAiClient {
           text.append(call(part, "getTextString"));
           break;
         case "ImagePart":
-          images.put(image((Bitmap) call(part, "getBitmap")));
+          images.put(ChatRequests.image((Bitmap) call(part, "getBitmap")));
           break;
         case "FunctionCallPart":
           Object made = call(part, "getFunctionCall");
           String name = (String) call(made, "getName");
           calls.put(
               new JSONObject()
-                  .put("id", callId(call(made, "getId"), name))
+                  .put("id", ChatRequests.callId(call(made, "getId"), name))
                   .put("type", "function")
                   .put(
                       "function",
@@ -356,7 +348,7 @@ public final class GenAiClient {
           messages.put(
               new JSONObject()
                   .put("role", "tool")
-                  .put("tool_call_id", callId(call(part, "getId"), function))
+                  .put("tool_call_id", ChatRequests.callId(call(part, "getId"), function))
                   .put("name", function)
                   .put("content", plain(call(part, "getResponse")).toString()));
           break;
@@ -374,19 +366,6 @@ public final class GenAiClient {
     }
     if (calls.length() > 0) message.put("tool_calls", calls);
     messages.put(message);
-  }
-
-  private static String callId(Object id, String name) {
-    return id == null || id.toString().isEmpty() ? "call_" + name : id.toString();
-  }
-
-  private static JSONObject image(Bitmap bitmap) throws JSONException {
-    ByteArrayOutputStream png = new ByteArrayOutputStream();
-    bitmap.compress(Bitmap.CompressFormat.PNG, 100, png);
-    String url = "data:image/png;base64," + Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP);
-    return new JSONObject()
-        .put("type", "image_url")
-        .put("image_url", new JSONObject().put("url", url));
   }
 
   private static JSONObject tool(Object declaration) throws Exception {
@@ -408,7 +387,7 @@ public final class GenAiClient {
   /** A {@code FunctionSchema} as JSON Schema. */
   private static JSONObject schema(Object schema) throws Exception {
     JSONObject json = new JSONObject();
-    json.put("type", SCHEMA_TYPES[(Integer) call(schema, "getType")]); // put drops a null
+    json.put("type", ChatRequests.SCHEMA_TYPES[(Integer) call(schema, "getType")]); // put drops a null
     for (String key : new String[] {"description", "format", "pattern", "required", "enum"}) {
       Object value =
           call(schema, "get" + Character.toUpperCase(key.charAt(0)) + key.substring(1));

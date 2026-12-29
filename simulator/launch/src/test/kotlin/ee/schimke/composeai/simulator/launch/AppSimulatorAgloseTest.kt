@@ -7,6 +7,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 
 val AppSimulatorAgloseTest by testSuite {
   testFixture { AppSimulatorAgloseFixture() } closeWith
@@ -64,6 +66,22 @@ val AppSimulatorAgloseTest by testSuite {
         assertTrue(none.none { SimulatorJvm.PROPERTY_PROXY_SOCKET in it })
       }
 
+      test("a device's state is there from the start") {
+        val command = command(AppSimulatorDevice.PHONE, null, state = File("/work/home/state.json"))
+        assertEquals("/work/home/state.json", command[command.indexOf("--state") + 1])
+        assertTrue("--state" !in command(AppSimulatorDevice.PHONE, null))
+      }
+
+      test("what it lacks to set a device up is known before there is one") {
+        fun lacks(command: String, vararg arguments: String) =
+          AppSimulatorAglose.lacks(command, JsonObject(arguments.associateWith { JsonNull }))
+        assertNull(lacks("battery", "level", "plugged"))
+        assertNull(lacks("genai", "status", "rules"))
+        // The app's own model server is not reached from here.
+        assertEquals("`endpoint` in `genai`", lacks("genai", "status", "endpoint"))
+        assertEquals("`bluetooth`", lacks("bluetooth", "op"))
+      }
+
       test("one app on one device it can be") {
         val phone = AppSimulatorDevice.PHONE to File(root, "p.apk")
         val watch = AppSimulatorDevice.WATCH to File(root, "w.apk")
@@ -101,6 +119,7 @@ private class AppSimulatorAgloseFixture {
     network: String? = null,
     proxySocket: String? = null,
     systemUi: Boolean = false,
+    state: File? = null,
   ): List<String> =
     AppSimulatorAglose.command(
       java = File("/jdk/bin/java"),
@@ -114,6 +133,7 @@ private class AppSimulatorAgloseFixture {
       network = network,
       systemUi = systemUi,
       proxySocket = proxySocket,
+      state = state,
     )
 
   fun options(

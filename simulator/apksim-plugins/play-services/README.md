@@ -18,6 +18,7 @@ prices, ads and cards are made up.
 | `cast` | Google Cast | `cast` |
 | `nearby` | Nearby Connections | `nearby` |
 | `home` | Matter and Thread | `matter`, `thread` |
+| `genai` | AICore, for ML Kit's GenAI Prompt and Agent APIs | `genai` |
 
 [SERVICES.md](SERVICES.md) has each part in detail: its commands, what was guessed and what is not there. The
 Wearable Data Layer is apksim's own (`--experimental-gms-wearable`), which `aglose-bridge` passes beside this.

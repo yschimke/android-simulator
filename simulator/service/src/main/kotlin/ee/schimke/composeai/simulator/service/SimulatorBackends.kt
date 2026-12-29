@@ -34,6 +34,13 @@ object SimulatorBackends {
 
   /** What a default may name. Whether it can run here is for each start to find out. */
   val DEFAULTS = listOf(SIMULATOR, AppSimulatorAglose.ID, AppSimulatorApksim.ID)
+
+  /** What [backend] lacks to set a device up with [command], or null when it has it all. */
+  fun lacks(backend: String, command: String, arguments: JsonObject): String? =
+    when (backend) {
+      AppSimulatorAglose.ID -> AppSimulatorAglose.lacks(command, arguments)
+      else -> "`$command`"
+    }
 }
 
 /**

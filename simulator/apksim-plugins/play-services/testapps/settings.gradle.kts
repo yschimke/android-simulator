@@ -33,6 +33,7 @@ rootProject.name = "play-services-testapps"
 include(
   ":ads",
   ":cast",
+  ":genai",
   ":home",
   ":location",
   ":maps",

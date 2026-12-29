@@ -643,6 +643,7 @@ class LauncherSimulatorRuntime(
           setups = launcherSetups(launch),
           network = launch.network,
           launcher = launch.launcher,
+          state = launch.launchState,
         ),
         host,
       ) { device, event ->

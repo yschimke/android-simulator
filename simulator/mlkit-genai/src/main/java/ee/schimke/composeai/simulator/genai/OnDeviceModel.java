@@ -126,10 +126,10 @@ public final class OnDeviceModel {
 
   // --- what the client asks ---
 
-  /** {@code FeatureStatus}, by its place in {@link GenAiControlsSpec#STATUSES}. */
+  /** {@code FeatureStatus}, by its place in {@link ModelStatus#NAMES}. */
   synchronized int featureStatus() {
     used = true;
-    return Arrays.asList(GenAiControlsSpec.STATUSES).indexOf(status);
+    return Arrays.asList(ModelStatus.NAMES).indexOf(status);
   }
 
   synchronized boolean inUse() {
@@ -164,7 +164,10 @@ public final class OnDeviceModel {
       JSONObject message = messages.optJSONObject(i);
       JSONArray parts = message.optJSONArray("content");
       if (parts == null) {
-        tokens += estimateTokens(message.toString());
+        // Plain text counts as itself; the calls the model made count as they are written.
+        tokens += estimateTokens(text(message));
+        JSONArray calls = message.optJSONArray("tool_calls");
+        if (calls != null) tokens += estimateTokens(calls.toString());
         continue;
       }
       for (int p = 0; p < parts.length(); p++) {
@@ -347,9 +350,9 @@ public final class OnDeviceModel {
   private synchronized void configure(JSONObject c) throws JSONException {
     if (c.has("status")) {
       String wanted = c.getString("status");
-      if (!Arrays.asList(GenAiControlsSpec.STATUSES).contains(wanted)) {
+      if (!Arrays.asList(ModelStatus.NAMES).contains(wanted)) {
         throw new IllegalArgumentException(
-            "status is one of " + String.join(", ", GenAiControlsSpec.STATUSES));
+            "status is one of " + String.join(", ", ModelStatus.NAMES));
       }
       status = wanted;
     } else if (!c.optString("endpoint").isEmpty() || c.has("replies") || c.has("rules")) {

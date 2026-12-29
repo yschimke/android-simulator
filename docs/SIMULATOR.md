@@ -2714,6 +2714,8 @@ does), with `params` as the parameter document (strings, numbers, booleans, obje
 one of them), and replies with the result document's properties (`androidAppfunctionsReturnValue`
 for androidx's) or the function's error; a function that answers later sends an `appFunction`
 event. It needs API 36 or later, where the platform type exists; the default level, 37, has it.
+On [apksim](#apksim-the-default-on-linux-and-macs) an app finds and calls its own functions, as an agent in it does;
+the command, and other apps' functions, are Robolectric's.
 
 The metadata is every XML asset whose root is `<appfunctions>`: androidx.appfunctions 1.0 names
 each service's file (`appFunctionXmlFileName`, which the service's `android.app.appfunctions.v2`
@@ -3892,9 +3894,10 @@ A prompt is answered by the first of these that is set up:
 | `tokenLimit` | the longest prompt, with its history and tools: 4000, ML Kit's documented limit. A longer one fails with `REQUEST_TOO_LARGE`. Tokens are estimated at four characters each |
 | `modelName` | what `getBaseModelName()` says |
 
-Not simulated: typed (structured) output, context caches, thinking, the `ListenableFuture` client,
-ML Kit's other GenAI APIs (summarization, proofreading and so on), and a release build whose
-shrinker renamed ML Kit's classes.
+Not simulated: typed (structured) output, context caches, thinking, and ML Kit's other GenAI APIs
+(summarization, proofreading and so on). On Robolectric also the `ListenableFuture` client, and a release
+build whose shrinker renamed ML Kit's classes: both work on [apksim](#apksim-the-default-on-linux-and-macs),
+where the model answers as AICore's service does.
 
 #### Map tiles
 

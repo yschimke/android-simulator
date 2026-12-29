@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.service
 
 import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.simulator.launch.AppSimulatorAglose
 import ee.schimke.composeai.simulator.service.SimulatorControlPolicy.Tier
 import ee.schimke.composeai.simulator.service.SimulatorSessions.Kind
 import java.io.File
@@ -13,6 +14,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -293,6 +295,32 @@ val SimulatorSessionsTest by testSuite {
         registry.putConfig("demo", config)
         runtime.others = listOf(runtime.apksim.copy(unavailable = "no Android CLI"))
         assertEquals(null, engine())
+      }
+
+      test("an app's fixture is apksim's to set up, unless it lacks something of it") {
+        defaultBackend = AppSimulatorAglose.ID
+        pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxPerOwner = 20))
+        runtime.levels = listOf(37)
+        runtime.others = listOf(runtime.apksim.copy(id = AppSimulatorAglose.ID))
+        val config = registry.get("demo")!!.config
+        fun engine(fixture: String): String? {
+          val json = Json.parseToJsonElement(fixture) as JsonObject
+          registry.putConfig("demo", config.copy(fixture = json))
+          val started = pool.start("demo", SimulatorMode.PHONE, Kind.PAGE, Tier.VIEWER, "github:1")
+          val session = assertIs<SimulatorSessions.Started.Ok>(started, "$started").session
+          pool.close(session.id)
+          return session.backend
+        }
+        assertEquals(AppSimulatorAglose.ID, engine("""{"battery":{"level":5}}"""))
+        assertEquals(
+          AppSimulatorAglose.ID,
+          engine("""{"genai":{"status":"available","rules":[{"match":"hi","reply":"hello"}]}}"""),
+        )
+        assertEquals(
+          null,
+          engine("""{"bluetooth":{"op":"connect","address":"00:11:22:33:44:55"}}"""),
+        )
+        assertEquals(null, engine("""{"location":{"lat":1,"lng":2,"accuracy":3}}"""))
       }
 
       test("an app names its own backend where the server names none") {

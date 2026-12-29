@@ -15,6 +15,7 @@ import ee.schimke.composeai.simulator.apksim.play.store.PlayStore;
 import ee.schimke.composeai.simulator.apksim.play.utilities.Utilities;
 import ee.schimke.composeai.simulator.apksim.play.wallet.Wallet;
 import ee.schimke.composeai.simulator.apksim.play.wear.WearCompanion;
+import ee.schimke.composeai.simulator.genai.AiCore;
 
 /**
  * Google Play services and the Play Store, made up: each part answers Google's unmodified client in the app and has its
@@ -42,6 +43,7 @@ public final class PlayServicesPlugin implements ApksimPlugin {
     Nearby.install(context);
     Home.install(context);
     WearCompanion.install(context);
+    AiCore.install(context);
   }
 
   @Override
@@ -52,5 +54,6 @@ public final class PlayServicesPlugin implements ApksimPlugin {
     Cast.reset();
     Nearby.reset();
     Home.reset();
+    AiCore.reset();
   }
 }

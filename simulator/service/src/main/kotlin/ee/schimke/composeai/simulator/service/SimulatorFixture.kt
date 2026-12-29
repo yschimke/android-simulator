@@ -79,7 +79,12 @@ object SimulatorFixture {
      * @property launchState the [LAUNCH_COMMANDS]' arguments by command, as `--state` takes them;
      *   null for none.
      */
-    data class Ok(val steps: List<Step>, val launchState: JsonObject? = null) : Parsed
+    data class Ok(val steps: List<Step>, val launchState: JsonObject? = null) : Parsed {
+      /** Every command of it, launch state and steps, with its arguments. */
+      fun commands(): List<Pair<String, JsonObject>> =
+        launchState.orEmpty().map { (cmd, arguments) -> cmd to (arguments as JsonObject) } +
+          steps.map { it.decision.cmd to JsonObject(it.decision.command - "cmd" - "device") }
+    }
 
     data class Invalid(val reason: String) : Parsed
   }
