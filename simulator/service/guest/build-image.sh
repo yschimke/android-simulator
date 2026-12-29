@@ -9,8 +9,9 @@
 # assembled offline with virt-customize: the build host downloads Debian's packages, and neither the
 # appliance that installs them nor the guest it makes has a network. What goes in:
 #   - Debian 13 genericcloud, with OpenJDK 21, bubblewrap, socat, ffmpeg (the simulator's audio
-#     codecs: MP3, AAC, FLAC, Opus, Vorbis) and Mesa's EGL and OpenGL ES (the host GL that apps'
-#     own native renderers, Unity's among them, draw through on llvmpipe) from snapshot.debian.org at
+#     codecs: MP3, AAC, FLAC, Opus, Vorbis), Mesa's EGL and OpenGL ES (the host GL that apps'
+#     own native renderers, Unity's among them, draw through on llvmpipe) and WebKitGTK with Xvfb (the
+#     pages of apps' WebViews on the apksim backend) from snapshot.debian.org at
 #     DEBIAN_SNAPSHOT (so a rebuild installs the same versions), and no SSH server, cloud-init,
 #     network configuration or root password;
 #   - this release's simulator-service at /opt/simulator-service and android-simulator
@@ -184,7 +185,7 @@ printf 'android-simulator %s\n' "$version" > "$work/sim-guest-release"
 # Grow the root partition and filesystem offline with the disk: the android-all jars plus the JDK
 # and simulator do not fit the base image's root, and nothing in the guest (no cloud-init) grows it
 # on first boot. Debian's genericcloud root is partition 1.
-qemu-img create -q -f qcow2 "$work/root.qcow2" 9G
+qemu-img create -q -f qcow2 "$work/root.qcow2" 10G
 virt-resize --quiet --expand /dev/sda1 "$work/base.qcow2" "$work/root.qcow2"
 
 # Debian's packages, downloaded here by the host's apt-get against the guest's own package database
@@ -192,6 +193,10 @@ virt-resize --quiet --expand /dev/sda1 "$work/base.qcow2" "$work/root.qcow2"
 # GitHub's runners could not resolve snapshot.debian.org at all (v1.1.0's first two builds). The
 # guest gets the same package lists the download used, so its apt-get resolves the same set.
 packages=(ca-certificates fontconfig libfreetype6 bubblewrap socat ffmpeg libegl1 libegl-mesa0 libgles2)
+# apksim shows a WebView's pages with WebKitGTK on an X server that nobody sees; GStreamer's FFmpeg
+# plugin plays their H.264. Not the services WebKitGTK recommends (a name with a "-" is left out).
+# .github/workflows/service-images.yml installs these two lists and shows a page.
+packages+=(libwebkit2gtk-4.1-0 libxtst6 xvfb gstreamer1.0-libav geoclue-2.0- xdg-desktop-portal-gtk-)
 mkdir -p "$work/guest" "$work/apt/etc/apt.conf.d" "$work/apt/etc/preferences.d" \
   "$work/apt/etc/sources.list.d" "$work/apt/state" "$work/sim-apt/lists/partial" \
   "$work/sim-apt/archives/partial"

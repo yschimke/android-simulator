@@ -21,7 +21,11 @@ license=('Apache-2.0')
 depends=('java-runtime>=21' 'sh' 'findutils')
 optdepends=('android-sdk: the platform android.jar the simulator links against (or set ANDROID_HOME)'
             'desktop-file-utils: refreshes the menu after android-simulator desktop install'
-            'bubblewrap: sandboxes --desktop apps (--sandbox auto)')
+            'bubblewrap: sandboxes --desktop apps (--sandbox auto)'
+            'webkit2gtk-4.1: the pages of WebViews (with libxtst and xorg-server-xvfb)'
+            'libxtst: the pages of WebViews'
+            'xorg-server-xvfb: the pages of WebViews'
+            'gst-libav: H.264 video in the pages of WebViews')
 provides=("$_name")
 conflicts=("$_name")
 options=('!strip' '!debug')

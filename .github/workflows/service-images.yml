@@ -1,0 +1,77 @@
+name: Service images
+
+# A WebView's page on apksim, with exactly the Debian packages that sim.coo.ee's guest image and the
+# self-hosting image install: apksim's library is built on Ubuntu, and only a release builds the images.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'simulator/service/guest/**'
+      - 'simulator/service/compose/**'
+      - 'simulator/cli/src/main/kotlin/ee/schimke/composeai/cli/simulator/aglose/AgloseInstall.kt'
+      - 'samples/desktop/**'
+      - '.github/scripts/service_image_packages.py'
+      - '.github/scripts/webview_check.py'
+      - '.github/workflows/service-images.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  webview:
+    name: A WebView's page
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/gradle-setup
+        with:
+          coo-maven-url: ${{ vars.COO_MAVEN_URL }}
+          coo-maven-user: ${{ vars.COO_MAVEN_USER }}
+          coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
+
+      - name: Build the CLI and the app
+        run: ./gradlew :simulator-cli:installDist :samples:desktop:assembleDebug
+
+      - name: Download the pinned apksim
+        run: |
+          XDG_CACHE_HOME="$RUNNER_TEMP/cache" JAVA_HOME="$JAVA_HOME_21_X64" \
+            simulator/cli/build/install/android-simulator/bin/android-simulator aglose-bridge --install
+
+      # The base images of simulator/service/guest and simulator/service/compose. Python drives the app.
+      - name: Show a page with each image's packages
+        run: |
+          mkdir -p build/service-images
+          failed=0
+          for image in guest=debian:trixie compose=eclipse-temurin:21-jre-noble; do
+            name="${image%%=*}"
+            echo "::group::$name (${image#*=})"
+            docker run --rm --init -v "$PWD:/repo" -v "$JAVA_HOME_21_X64:/jdk:ro" -v "$ANDROID_HOME:/sdk:ro" \
+              -v "$RUNNER_TEMP/cache:/cache" -w /repo \
+              -e XDG_CACHE_HOME=/cache -e JAVA_HOME=/jdk -e COMPOSE_PREVIEW_SIMULATOR_JAVA=/jdk -e ANDROID_HOME=/sdk \
+              -e DEBIAN_FRONTEND=noninteractive "${image#*=}" bash -euc "
+                apt-get -q update
+                apt-get -q -y install $(python3 .github/scripts/service_image_packages.py "$name")
+                apt-get -q -y install --no-install-recommends python3
+                python3 .github/scripts/webview_check.py \
+                  --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
+                  --apk samples/desktop/build/outputs/apk/debug/desktop-debug.apk \
+                  --log build/service-images/$name.log" || { failed=1; echo "::error::no page with the $name image's packages"; }
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: service-images
+          path: build/service-images

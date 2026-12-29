@@ -1,0 +1,18 @@
+<!doctype html>
+<title>A page</title>
+<meta name="viewport" content="width=device-width">
+<p>A page in a WebView</p>
+<p id="script">no script</p>
+<p id="video">no video</p>
+<button onclick="this.textContent = 'Pressed'">Press</button>
+<script>
+  document.getElementById('script').textContent = 'Script says ' + App.answer('three');
+  // An H.264 clip as bytes: WebKit has no video at the assets' own addresses.
+  const video = document.createElement('video');
+  video.muted = true;
+  const say = text => (document.getElementById('video').textContent = text);
+  video.onloadeddata = () => say(`Video ${video.videoWidth}x${video.videoHeight}`);
+  video.onerror = () => say('Video error ' + video.error.code);
+  video.src = 'data:video/mp4;base64,' + App.clip();
+  document.body.append(video);
+</script>

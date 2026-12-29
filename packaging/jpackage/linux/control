@@ -7,6 +7,6 @@ Architecture: APPLICATION_ARCH
 Provides: APPLICATION_PACKAGE
 Description: APPLICATION_DESCRIPTION
 Depends: PACKAGE_DEFAULT_DEPENDENCIES PACKAGE_CUSTOM_DEPENDENCIES
-Recommends: bubblewrap
+Recommends: bubblewrap, gstreamer1.0-libav, libwebkit2gtk-4.1-0, libxtst6, xvfb
 Installed-Size: APPLICATION_INSTALLED_SIZE
 APPLICATION_HOMEPAGE

@@ -22,9 +22,11 @@ COPY --from=download /dist/ /
 
 FROM eclipse-temurin:21-jre-noble
 # bubblewrap jails every app; ffmpeg decodes their audio; Mesa draws their OpenGL.
+# WebKitGTK shows their WebViews' pages on the apksim backend, on an X server that nobody sees, with
+# GStreamer's FFmpeg plugin for H.264 (.github/workflows/service-images.yml checks these packages).
 RUN apt-get update && \
-  apt-get install -y --no-install-recommends bubblewrap ca-certificates curl ffmpeg libegl1 \
-    libgl1-mesa-dri libgles2 unzip && \
+  apt-get install -y --no-install-recommends bubblewrap ca-certificates curl ffmpeg \
+    gstreamer1.0-libav libegl1 libgl1-mesa-dri libgles2 libwebkit2gtk-4.1-0 libxtst6 unzip xvfb && \
   rm -rf /var/lib/apt/lists/*
 COPY --from=dist /simulator-service.tar.gz /android-simulator.tar.gz /tmp/dist/
 COPY guest/versions.env /tmp/versions.env

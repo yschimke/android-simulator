@@ -308,12 +308,20 @@ launch's options, `restart`, `clearData`, `reload` and `update` are the whole de
 (when the last app in front is left, commands fail until `foreground`), and `split`, `--home`, snapshots and `--debug` are not
 there. The session ends with its first app.
 
-A `WebView` there shows web addresses, pages the app gives it as text and pages in its own files.
-Pages use the app's network and share its `CookieManager`'s cookies. `shouldInterceptRequest`, the
-headers of `loadUrl`, going back and JavaScript dialogs do not work yet, and `hierarchy` does not
-list what is on a page. On Linux a `WebView` takes a Chromium, Chrome or `chrome-headless-shell` on
-the `PATH`, in Playwright's folders or named in `APKSIM_CHROMIUM`; without one the app gets a
-stand-in that shows no page.
+A **`WebView`** there shows web addresses, pages the app gives it as text and pages in its own files, and
+`hierarchy` lists what is on them. Pages use the app's network and share its `CookieManager`'s
+cookies. WebKit draws them, not Chromium, so text can measure differently. JavaScript's `alert`,
+`confirm` and `prompt` are answered as if the user had dismissed them, and no dialog is shown.
+
+A Mac has WebKit. Linux needs WebKitGTK 4.1, `libXtst` and `Xvfb`, an X server that shows nothing;
+for H.264 video also GStreamer's FFmpeg plugin. On Debian 13 and Ubuntu 24.04:
+
+```sh
+sudo apt-get install libwebkit2gtk-4.1-0 libxtst6 xvfb gstreamer1.0-libav
+```
+
+The `.deb` recommends them, so `apt` installs them with it. Without them a page fails with
+`net::ERR_FAILED`, and the app's log names what is missing.
 
 Both halves come from [releases of our fork](https://github.com/yschimke/apksim/releases). The
 client is built in, pinned by the version catalog. apksim's own build (`AgloseInstall`; about

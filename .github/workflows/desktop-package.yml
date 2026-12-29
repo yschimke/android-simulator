@@ -126,7 +126,7 @@ jobs:
         run: |
           set -euo pipefail
           deb="$(ls simulator/cli/build/jpackage/out/*.deb)"
-          dpkg-deb -f "$deb" Recommends | grep -qx 'bubblewrap'
+          dpkg-deb -f "$deb" Recommends | grep -q '^bubblewrap, .*libwebkit2gtk-4.1-0'
           sudo apt-get install -y "./$deb"
           test "$(readlink /usr/bin/android-simulator)" = /opt/android-simulator/bin/android-simulator
           android-simulator --help > help.txt && head -3 help.txt

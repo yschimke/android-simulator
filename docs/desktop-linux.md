@@ -18,7 +18,9 @@ sudo apt install ./android-simulator-<version>-linux-x64.deb
 
 It installs into `/opt/android-simulator` with its own Java 21 (the simulator runs on it too), and
 links `/usr/bin/android-simulator`. It recommends `bubblewrap`, so `apt` installs that too: `--desktop`
-runs the app in a bubblewrap sandbox when it can ([the sandbox](SIMULATOR.md)). `sudo apt remove
+runs the app in a bubblewrap sandbox when it can ([the sandbox](SIMULATOR.md)). So it does WebKitGTK,
+Xvfb and a codec plugin, which show [the pages of WebViews](SIMULATOR.md#apksim-the-default-on-linux-and-macs);
+`--no-install-recommends` leaves all of these out. `sudo apt remove
 android-simulator` removes the package and the link. It is built by
 jpackage on Ubuntu (`.github/workflows/desktop-package.yml`), so its dependencies are Ubuntu's
 package names; on another Debian release, `apt` says if one is missing.

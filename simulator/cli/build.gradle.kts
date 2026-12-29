@@ -768,7 +768,7 @@ abstract class PackageInstallerTask : DefaultTask() {
           addAll(listOf("--linux-app-category", "devel"))
           addAll(listOf("--linux-deb-maintainer", "yuri@schimke.ee"))
           // packaging/jpackage/linux: /usr/bin/android-simulator from the postinst and prerm, and
-          // the control file's `Recommends: bubblewrap`, which `--desktop`'s sandbox runs on.
+          // the control file's `Recommends: bubblewrap, …`, which `--desktop`'s sandbox runs on.
           addAll(listOf("--resource-dir", File(work, "resources").path))
         }
         "mac" -> {

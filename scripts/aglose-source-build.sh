@@ -16,7 +16,8 @@
 #
 # It needs about 250 MB for the framework once and 150 MB for each build. Remove a build by deleting its folder.
 #
-# Needs git, curl, unzip, python3, gcc and a JDK 22 or later in APKSIM_JDK or JAVA_HOME; for native changes also Expat's headers,
+# Needs git, curl, unzip, python3, gcc and a JDK 22 or later in APKSIM_JDK or JAVA_HOME; for native changes also Expat's headers
+# (and WebKitGTK's for WebView's library: libwebkit2gtk-4.1-dev and libxtst-dev, else the pinned build's stays),
 # and for a changed tile host the Android SDK in ANDROID_HOME and a JDK for Gradle (17 to 25) in JAVA_HOME. Without the SDK the
 # pinned build's is kept.
 set -euo pipefail
@@ -122,12 +123,21 @@ done
 if ! diff -rq "$PINNED/native" "$SRC/native" >/dev/null || ! diff -q "$PINNED/docker/Dockerfile" "$SRC/docker/Dockerfile" >/dev/null; then
   say "native/ or its build changed: compiling the native libraries"
   # The gcc commands of the image's build, each a command of its own once its lines are joined.
-  python3 - "$SRC/docker/Dockerfile" "$OUT/work/runtime" > "$TMP/native.sh" <<'PY'
+  WEBVIEW=()
+  if pkg-config --exists webkit2gtk-4.1 xtst 2>/dev/null; then
+    WEBVIEW=(webview)
+  else
+    say "warning: no headers of WebKitGTK (libwebkit2gtk-4.1-dev, libxtst-dev): WebView's library stays the pinned build's"
+  fi
+  python3 - "$SRC/docker/Dockerfile" "$OUT/work/runtime" "${WEBVIEW[@]}" > "$TMP/native.sh" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
 step = next(s for s in re.split(r"(?m)^RUN ", text) if "libelfloader.so native/elfloader.c" in s)
 step = re.sub(r"(?m)^\s*#.*\n", "", step).replace("\\\n", " ")
 wanted = {"libelfloader.so", "librawslot.so", "libheaptrim.so", "libdevicepaths.so", "libexpatparser.so", "libstandby.so", "apksim-client"}
+# A WebView's pages are WebKitGTK's: compiled only where its headers are.
+if len(sys.argv) > 3:
+    wanted |= {"libwebview.so", "webview-ext/libwebview_ext.so"}
 made = set()
 for command in re.split(r"&&|;", step):
     out = re.search(r"-o /opt/apksim/work/runtime/(\S+)", command)
@@ -138,7 +148,7 @@ for command in re.split(r"&&|;", step):
 if made != wanted:
     sys.exit(f"docker/Dockerfile no longer builds {sorted(wanted - made)} as this script reads it")
 PY
-  mkdir "$TMP/new"
+  mkdir -p "$TMP/new/webview-ext"
   (cd "$SRC" && JAVA_HOME="$JDK" NEW="$TMP/new" bash -e "$TMP/native.sh") >&2
 fi
 
