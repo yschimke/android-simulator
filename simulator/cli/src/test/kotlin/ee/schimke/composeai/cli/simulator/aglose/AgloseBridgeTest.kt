@@ -504,6 +504,21 @@ val AgloseBridgeTest by testSuite {
         assertTrue("update available 2100000 priority=4" in app.played, "${app.played}")
         assertContains(core.toString(), "\"priority\":4")
 
+        // The page sets a scan's format and its value one after the other.
+        app.answers["scan"] = "scans=0 open=false next=none"
+        app.answers["state"] =
+          """{"used":[],"answers":{"billing":"","scan":"scans=0 open=false next=none"}}"""
+        for ((key, value) in
+          listOf("barcodeFormat" to "EAN_13", "barcodeValue" to "4006381333931")) {
+          googleResult(
+            """{"cmd":"controls","op":"set","panel":"gms-scanner","key":"$key","value":"$value"}""",
+          )
+        }
+        assertEquals(
+          listOf("scan code format=ean13 4006381333931"),
+          app.played.filter { it.startsWith("scan code") },
+        )
+
         app.sent.clear()
         googleResult(
           """{"cmd":"controls","op":"set","panel":"location","key":"place","value":"Tokyo"}""",

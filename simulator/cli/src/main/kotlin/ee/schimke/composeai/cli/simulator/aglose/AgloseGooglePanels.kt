@@ -99,7 +99,7 @@ internal class AgloseGooglePanels(
       val action = spec.pressed(values)
       if (action == CLEAR || values.boolean("updateAvailable") == false) chosen -= spec.id
       val fields =
-        if (action == null) panel.change(now, values)
+        if (action == null) panel.change(JsonObject(now + chosen[spec.id].orEmpty()), values)
         else panel.actions[action]?.invoke(now) ?: listOf(fields("action" to action))
       fields.forEach { run(JsonObject(mapOf("cmd" to JsonPrimitive(panel.command)) + it)) }
       val kept = values.filterKeys { it in panel.kept }
@@ -121,7 +121,9 @@ internal class AgloseGooglePanels(
     val kept: Set<String> = emptySet(),
     /** The buttons that are not the command's `action` of the same name. */
     val actions: Map<String, (JsonObject) -> List<Map<String, JsonElement>>> = emptyMap(),
-    /** The commands' fields, from the reply before and the values asked for. */
+    /**
+     * The commands' fields, from the reply before with what is [kept], and the values asked for.
+     */
     val change: (JsonObject, JsonObject) -> List<Map<String, JsonElement>> = { _, values ->
       listOf(values)
     },
@@ -446,14 +448,18 @@ internal class AgloseGooglePanels(
           )
         },
         kept = setOf("barcodeFormat"),
-        // The format goes with the next value.
-        change = { _, values ->
-          val value = values.string("barcodeValue")?.ifBlank { null }
+        // A value and its format are set one after the other, in either order, and go together.
+        change = { now, values ->
+          val next = now.string("status").orEmpty().substringAfter(" next=", "none")
+          val queued = next.takeIf { it != "none" && it != "cancel" }
+          val value = (values.string("barcodeValue") ?: queued)?.ifBlank { null }
           if (value == null) emptyList()
           else
             listOf(
               fields("action" to "scanBarcode", "value" to value) +
-                values["barcodeFormat"]?.let { mapOf("format" to it) }.orEmpty(),
+                (values["barcodeFormat"] ?: now["barcodeFormat"])
+                  ?.let { mapOf("format" to it) }
+                  .orEmpty(),
             )
         },
       )

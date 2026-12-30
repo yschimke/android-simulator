@@ -7,6 +7,7 @@ import ee.schimke.composeai.simulator.BuiltInControlPanels
 import ee.schimke.composeai.simulator.SimulatorLocations
 import ee.schimke.composeai.simulator.car.CarControlsSpec
 import ee.schimke.composeai.simulator.glasses.GlassesControlsSpec
+import ee.schimke.composeai.simulator.plugin.ControlSpec
 import ee.schimke.composeai.simulator.xr.XrControlsSpec
 import java.util.Locale
 import kotlinx.serialization.json.JsonArray
@@ -74,10 +75,10 @@ internal class AgloseControls(
     }
   }
 
-  fun handle(request: JsonObject): JsonObject =
-    when (val op = request.string("op") ?: "list") {
+  fun handle(request: JsonObject): JsonObject {
+    google?.refresh()
+    return when (val op = request.string("op") ?: "list") {
       "list" -> {
-        google?.refresh()
         val now = panels().map { it.id to it.describe() }
         // What was not in the last event is news to the other clients, whoever asked for this list.
         if (told == null) told = now.toMap(mutableMapOf())
@@ -105,6 +106,7 @@ internal class AgloseControls(
       }
       else -> throw IllegalArgumentException("controls: `op` is list, set or document, not $op")
     }
+  }
 
   private fun panel(request: JsonObject): AglosePanel {
     val id = request.required("panel")
@@ -205,7 +207,7 @@ internal class AgloseControls(
     return AglosePanel(HEALTH, active = on, HEALTH.read(now) + lines) { values ->
       val readings = values.filterKeys { it !in EXERCISE }
       if (readings.isNotEmpty()) send("health", JsonObject(readings))
-      values.keys.mapNotNull(EXERCISE::get).forEach { ask("whs", "op" to it) }
+      values.keys.mapNotNull(EXERCISE::get).forEach { ask("whs", *it.toTypedArray()) }
     }
   }
 
@@ -315,11 +317,19 @@ internal class AgloseControls(
         "pause",
         "resume",
         "end",
+        instead = listOf(ControlSpec.action("end", "End (permission lost)").inGroup("Exercise")),
       )
 
-    /** The exercise's buttons, as `whs` has them. */
+    /**
+     * The exercise's buttons, as `whs` has them. Only the app itself ends one as its user in
+     * apksim, so the panel's end is one of Health Services' own.
+     */
     private val EXERCISE =
-      mapOf("pause" to "autoPause", "resume" to "autoResume", "end" to "endExercise")
+      mapOf(
+        "pause" to listOf("op" to "autoPause"),
+        "resume" to listOf("op" to "autoResume"),
+        "end" to listOf("op" to "endExercise", "reason" to "AUTO_END_PERMISSION_LOST"),
+      )
 
     private val CAR_KEYS =
       mapOf(
