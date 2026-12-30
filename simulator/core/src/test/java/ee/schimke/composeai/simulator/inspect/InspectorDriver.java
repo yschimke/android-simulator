@@ -64,6 +64,21 @@ public final class InspectorDriver {
     }
   }
 
+  /** The body, and what {@link RefusedSignIn} logged, of a request with [authorization]. */
+  public static List<String> getAuthorized(String url, String authorization) throws Exception {
+    List<String> out = new java.util.concurrent.CopyOnWriteArrayList<>();
+    java.util.function.Consumer<String> logcat = RefusedSignIn.log;
+    RefusedSignIn.log = out::add;
+    Request request =
+        new Request.Builder().url(url).header("Authorization", authorization).build();
+    try (Response r = client.newCall(request).execute()) {
+      out.add(0, r.body().string());
+      return out;
+    } finally {
+      RefusedSignIn.log = logcat;
+    }
+  }
+
   public static String getStatusAndBody(String url) throws Exception {
     try (Response r = client.newCall(new Request.Builder().url(url).build()).execute()) {
       String cookie = r.header("Set-Cookie");

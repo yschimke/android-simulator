@@ -10,8 +10,9 @@ import org.objectweb.asm.Opcodes;
  * The network inspector's one rewrite of the app's OkHttp, as Android Studio's network inspector
  * hooks it: {@code RealCall.getResponseWithInterceptorChain} reads {@code
  * client.networkInterceptors()} once per call, and that read goes through {@link #INSPECTOR}'s
- * {@code networkInterceptors(List)} instead, which hands back the app's own list unchanged unless
- * recording is on, and then the list with the inspector's interceptor last.
+ * {@code networkInterceptors(List)} instead, which hands back the app's own list with the
+ * simulator's after it: the inspector's while recording is on, and one that says when a server
+ * refused the simulated sign-in.
  *
  * <p>Only OkHttp 5 is rewritten. The version is read from the APK's own {@code okhttp3.OkHttp}
  * ({@code VERSION}, assigned in its static initialiser); OkHttp 4 and below, a build whose R8

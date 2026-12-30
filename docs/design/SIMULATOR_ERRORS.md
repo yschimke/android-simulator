@@ -128,6 +128,7 @@ The reporters so far:
 | `SoLoaderHost` | simulator / `native library` | A stand-in or an APK library that would not load. |
 | `SimulatorShadowAudioManager` | simulator / `AudioManager` | A `getProperty` with no value. |
 | `GatedSocketImpl` | network / `connect` | A Java socket's failed connect, with the host and address. |
+| `RefusedSignIn` | simulator / `sign-in` | An app's server that answered 401 or 403 to the simulated sign-in's unsigned token, and what it said. |
 | `ShadowLog`, at read time | app / the log's tag | Error and assert logs from Java. |
 | The default uncaught-exception handler | app / `uncaught` | An uncaught exception and its thread. |
 

@@ -3271,8 +3271,9 @@ window, on this machine, shows them.
 
 How it hooks in. OkHttp 5's `RealCall.getResponseWithInterceptorChain` reads the client's network
 interceptors once per call; the sandbox's class loader rewrites that one read (the APK is not
-converted again) to ask the inspector, which hands back the app's own list while not recording
-and, while recording, that list with its interceptor last. The client the app sees is never
+converted again) to ask the inspector, which hands back that list with its interceptor after the
+app's own while recording, and always with one that only reports a
+[refused simulated sign-in](#refused-sign-in). The client the app sees is never
 changed: its `networkInterceptors()` and `newBuilder()` keep the app's list. The interceptor keeps
 to a network interceptor's contract (one `proceed`, the request untouched) and copies a response
 body as the app reads it, never ahead, so a stream (server-sent events, a long poll) flows as it
@@ -8082,6 +8083,11 @@ emulation** for Firebase services that have no official emulator:
   no way back from an emulator, so off leaves the app on it, refusing new sign-ins (an account
   signed in stays so). As with the real emulator, nobody signs the tokens, so an app's own server
   that verifies them refuses them, however signed in the app looks.
+  <a id="refused-sign-in"></a>Logcat then has a `SimulatorSignIn` warning for each refusal, and the
+  [error report](design/SIMULATOR_ERRORS.md) an entry, with the server's own reason: Confetti says only "Error while adding bookmark".
+  It covers a 401 or 403 to a request whose `Authorization: Bearer` is a token of the simulator's
+  (Google's simulated account's too), sent with OkHttp 5 under its own names, whether or not the
+  network inspector records. The apksim backend does not say it yet.
 
 ## Plugins
 

@@ -64,6 +64,15 @@ public class HttpInspectorTest {
             out.write(body);
           }
         });
+    server.createContext(
+        "/refused",
+        ex -> {
+          byte[] body = "{\"errors\":[\n  \"no kid claim\"]}".getBytes(StandardCharsets.UTF_8);
+          ex.sendResponseHeaders(401, body.length);
+          try (OutputStream out = ex.getResponseBody()) {
+            out.write(body);
+          }
+        });
     server.createContext("/drop", ex -> ex.close());
     server.createContext(
         "/gzip",
@@ -140,6 +149,25 @@ public class HttpInspectorTest {
     call("record", false);
     call("clear");
     streamRelease = new CountDownLatch(1);
+  }
+
+  @Test
+  public void aRefusedSimulatedSignInIsLoggedWithTheServersReason() throws Exception {
+    String token = RefusedSignInTest.EMULATOR_TOKEN;
+    String body = "{\"errors\":[\n  \"no kid claim\"]}";
+    for (boolean recording : new boolean[] {false, true}) {
+      call("record", recording);
+      List<?> refused = (List<?>) call("getAuthorized", base + "/refused?q=1", "Bearer " + token);
+
+      assertEquals("the app still reads the body", body, refused.get(0));
+      assertEquals(2, refused.size());
+      String line = (String) refused.get(1);
+      assertTrue(line, line.startsWith("GET " + base + "/refused answered 401 "));
+      assertTrue(line, line.endsWith("It said: {\"errors\":[ \"no kid claim\"]}"));
+      assertFalse(line, line.contains(token));
+    }
+    assertEquals(1, ((List<?>) call("getAuthorized", base + "/refused", "Bearer app")).size());
+    assertEquals(1, ((List<?>) call("getAuthorized", base + "/json", "Bearer " + token)).size());
   }
 
   @Test

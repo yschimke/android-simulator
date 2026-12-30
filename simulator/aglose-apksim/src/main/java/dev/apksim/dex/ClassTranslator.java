@@ -256,6 +256,10 @@ public final class ClassTranslator implements Opcodes {
     for (int i = 0; i < n; i++) {
       idx += cur.uleb();
       int access = cur.uleb() & 0xffff;
+      // As for methods (readMethods): the JVM lets another package's subclass reach a protected
+      // member only through its own type, ART does not check. Play services' measurement reads
+      // zzjk.zzs that way on a sibling (IllegalAccessError).
+      if ((access & ACC_PROTECTED) != 0) access = (access & ~ACC_PROTECTED) | ACC_PUBLIC;
       DexFile.FieldRef f = dex.field(idx);
       if (refSink != null && f.type().charAt(0) == 'L') refSink.accept(internal(f.type()));
       Object value = statics != null && i < statics.length ? toConstant(statics[i], f.type()) : null;

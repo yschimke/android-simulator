@@ -32,8 +32,8 @@ import org.json.JSONObject;
  * command, the {@code http} event, the window's Network panel and a HAR export.
  *
  * <p>Off until asked ({@code --inspect-network}, {@code http record}, or the window's panel):
- * {@link #networkInterceptors} then hands the app's own list back as it is, so a call made while
- * not recording runs exactly as it would without the simulator. See {@link OkHttpHook} for how
+ * {@link #networkInterceptors} then adds only {@link OkHttpSignInWatch}, which changes nothing in a
+ * call, so one made while not recording runs as it would without the simulator. See {@link OkHttpHook} for how
  * calls get here, and {@link OkHttpTap} for what is copied.
  *
  * <p>Inside the sandbox, with no reference to OkHttp of its own, so loading it (the {@code http}
@@ -91,14 +91,15 @@ public final class HttpInspector {
 
   /**
    * Called by OkHttp 5's rewritten {@code RealCall} with the client's network interceptors, once
-   * per call: [appList] itself unless recording, else a copy with the inspector last.
+   * per call: a copy of [appList] with the inspector after it while recording, and always {@link
+   * OkHttpSignInWatch} last.
    */
   public static List<Object> networkInterceptors(List<Object> appList) {
-    if (!recording) return appList;
     try {
-      List<Object> list = new ArrayList<>(appList.size() + 1);
+      List<Object> list = new ArrayList<>(appList.size() + 2);
       list.addAll(appList);
-      list.add(OkHttpTap.INSTANCE);
+      if (recording) list.add(OkHttpTap.INSTANCE);
+      list.add(OkHttpSignInWatch.INSTANCE);
       return list;
     } catch (RuntimeException | LinkageError e) {
       inspectorFailed(e);
