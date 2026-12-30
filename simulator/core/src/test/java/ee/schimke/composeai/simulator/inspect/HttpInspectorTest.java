@@ -170,6 +170,45 @@ public class HttpInspectorTest {
     assertEquals(1, ((List<?>) call("getAuthorized", base + "/json", "Bearer " + token)).size());
   }
 
+  /** A server may say how long a refusal is, and send it later or never. */
+  @Test
+  public void aRefusalIsLoggedWithoutWaitingForItsBody() throws Exception {
+    try (ServerSocket late = new ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())) {
+      Thread serving =
+          new Thread(
+              () -> {
+                try (Socket socket = late.accept()) {
+                  socket.getInputStream().read(new byte[8192]);
+                  socket
+                      .getOutputStream()
+                      .write(
+                          "HTTP/1.1 401 Unauthorized\r\nContent-Length: 20\r\n\r\n"
+                              .getBytes(StandardCharsets.US_ASCII));
+                  streamRelease.await(20, TimeUnit.SECONDS);
+                } catch (IOException | InterruptedException e) {
+                  // Closed by the client.
+                }
+              },
+              "late-server");
+      serving.setDaemon(true);
+      serving.start();
+
+      List<?> closed =
+          (List<?>)
+              call(
+                  "closeUnread",
+                  "http://127.0.0.1:" + late.getLocalPort() + "/late",
+                  "Bearer " + RefusedSignInTest.EMULATOR_TOKEN);
+      streamRelease.countDown();
+
+      assertTrue("waited " + closed.get(0) + " ms for the body", (Long) closed.get(0) < 5_000);
+      assertEquals(2, closed.size());
+      String line = (String) closed.get(1);
+      assertTrue(line, line.contains("/late answered 401 "));
+      assertFalse(line, line.contains("It said"));
+    }
+  }
+
   @Test
   public void notRecordingChangesNothing() throws Exception {
     assertEquals("{\"ok\":true}", call("get", base + "/json"));

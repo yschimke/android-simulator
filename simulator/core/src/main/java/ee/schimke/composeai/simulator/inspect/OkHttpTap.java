@@ -120,7 +120,7 @@ final class OkHttpTap implements Interceptor {
       HttpInspector.finished(exchange, null);
       return response;
     }
-    return response.newBuilder().body(new Tee(body, exchange)).build();
+    return response.newBuilder().body(new Tee(body, new TeeSource(body.source(), exchange))).build();
   }
 
   private static List<HttpExchange.Header> headers(Headers headers) {
@@ -131,14 +131,14 @@ final class OkHttpTap implements Interceptor {
     return list;
   }
 
-  /** The response body, copying what the app reads into the exchange. */
-  private static final class Tee extends ResponseBody {
+  /** The response body, read through a source that copies what the app reads. */
+  static final class Tee extends ResponseBody {
     private final ResponseBody delegate;
     private final BufferedSource source;
 
-    Tee(ResponseBody delegate, HttpExchange exchange) {
+    Tee(ResponseBody delegate, okio.Source copying) {
       this.delegate = delegate;
-      this.source = Okio.buffer(new TeeSource(delegate.source(), exchange));
+      this.source = Okio.buffer(copying);
     }
 
     @Override

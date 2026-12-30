@@ -79,6 +79,26 @@ public final class InspectorDriver {
     }
   }
 
+  /**
+   * Milliseconds to close a response to a request with [authorization] unread, and what {@link
+   * RefusedSignIn} had logged by then.
+   */
+  public static List<Object> closeUnread(String url, String authorization) throws Exception {
+    List<Object> out = new java.util.concurrent.CopyOnWriteArrayList<>();
+    java.util.function.Consumer<String> logcat = RefusedSignIn.log;
+    RefusedSignIn.log = out::add;
+    Request request =
+        new Request.Builder().url(url).header("Authorization", authorization).build();
+    long started = System.nanoTime();
+    try {
+      client.newCall(request).execute().close();
+      out.add(0, (System.nanoTime() - started) / 1_000_000);
+      return out;
+    } finally {
+      RefusedSignIn.log = logcat;
+    }
+  }
+
   public static String getStatusAndBody(String url) throws Exception {
     try (Response r = client.newCall(new Request.Builder().url(url).build()).execute()) {
       String cookie = r.header("Set-Cookie");

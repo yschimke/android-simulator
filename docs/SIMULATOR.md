@@ -8087,7 +8087,8 @@ emulation** for Firebase services that have no official emulator:
   [error report](design/SIMULATOR_ERRORS.md) an entry, with the server's own reason: Confetti says only "Error while adding bookmark".
   It covers a 401 or 403 to a request whose `Authorization: Bearer` is a token of the simulator's
   (Google's simulated account's too), sent with OkHttp 5 under its own names, whether or not the
-  network inspector records. The apksim backend does not say it yet.
+  network inspector records. It is said once the app has read the refusal or closed it, and quotes
+  what the app read. The apksim backend does not say it yet.
 
 ## Plugins
 
