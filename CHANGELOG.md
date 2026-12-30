@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.36.0](https://github.com/yschimke/android-simulator/compare/v1.35.0...v1.36.0) (2026-12-30)
+
+
+### Features
+
+* **service:** embedded sessions on the default engine, and its app pictures ([#914](https://github.com/yschimke/android-simulator/issues/914)) ([940fa8f](https://github.com/yschimke/android-simulator/commit/940fa8f0beb7e8a3aa51945394143c4c0445e409))
+* **service:** kept app data, sleeping sessions and handoffs on apksim ([#918](https://github.com/yschimke/android-simulator/issues/918)) ([c7e63ee](https://github.com/yschimke/android-simulator/commit/c7e63ee5e4ca14129d9848fe4c4134f519ec4900))
+* **service:** phone and watch pairs on apksim ([#912](https://github.com/yschimke/android-simulator/issues/912)) ([4092b9c](https://github.com/yschimke/android-simulator/commit/4092b9cc0e3e6c136fec677b47ccebe715b86f45))
+* **service:** show the latest app builds and an engine menu on an app's page ([#910](https://github.com/yschimke/android-simulator/issues/910)) ([f4ab743](https://github.com/yschimke/android-simulator/commit/f4ab743e71d146d60c7d17c84d4a1aea9ad9ac9c))
+* **service:** watch faces without code run on apksim, with our build 2026.12.30.1 ([#919](https://github.com/yschimke/android-simulator/issues/919)) ([fae48ef](https://github.com/yschimke/android-simulator/commit/fae48ef0ff7a03dae29297b43981d5d5fa9425ed))
+* **simulator:** --pair runs on apksim ([#920](https://github.com/yschimke/android-simulator/issues/920)) ([0f8ad27](https://github.com/yschimke/android-simulator/commit/0f8ad2756574f1d3d2bb71b1577b1191091e7610))
+* **simulator:** say in the log on apksim too when a server refuses the simulated sign-in ([#917](https://github.com/yschimke/android-simulator/issues/917)) ([fa7e3e2](https://github.com/yschimke/android-simulator/commit/fa7e3e2f5ce00e6a4cde90adbfb274392a084b3a))
+* **simulator:** the simulator's Firebase Auth emulator on apksim too ([#915](https://github.com/yschimke/android-simulator/issues/915)) ([8ab0c2f](https://github.com/yschimke/android-simulator/commit/8ab0c2f4610bd1d01b4f211ee4bc4095a310bb7d))
+
+
+### Bug Fixes
+
+* **simulator:** --pair stays on the simulator with several apps or an apksim without the Data Layer ([#921](https://github.com/yschimke/android-simulator/issues/921)) ([a0b3f9d](https://github.com/yschimke/android-simulator/commit/a0b3f9d46a506474fc6623986ecbacef10b528e8))
+* **simulator:** paused and long-running sessions keep running ([#916](https://github.com/yschimke/android-simulator/issues/916)) ([b590a40](https://github.com/yschimke/android-simulator/commit/b590a40fb8462ecb1689a895e11f941ce78dcfaf))
+* **simulator:** say in logcat when a server refuses the simulated sign-in ([#911](https://github.com/yschimke/android-simulator/issues/911)) ([dcd056c](https://github.com/yschimke/android-simulator/commit/dcd056cfb0e59119f92b081aa8d02ec4fbbc6823))
+
 ## [1.35.0](https://github.com/yschimke/android-simulator/compare/v1.34.0...v1.35.0) (2026-12-30)
 
 
