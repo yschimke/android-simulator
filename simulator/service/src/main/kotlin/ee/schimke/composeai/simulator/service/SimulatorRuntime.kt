@@ -475,6 +475,7 @@ class LauncherSimulatorRuntime(
             sdk = AppSimulatorAglose.SDK,
             pairs = true,
             restores = true,
+            formatFaces = dwfRuntime != null,
             unavailable = unavailable(AppSimulatorAglose::unavailableReason),
           ),
         )
@@ -654,6 +655,7 @@ class LauncherSimulatorRuntime(
             network = launch.network,
             launcher = launch.launcher,
             state = launch.launchState,
+            dwfRuntime = dwfRuntime,
             deferred = launch.deferred.map { it.launcherDevice() }.toSet(),
             restoreData = restored,
           ),

@@ -427,6 +427,38 @@ val SimulatorSessionsTest by testSuite {
         assertEquals(null, engine("""{"location":{"lat":1,"lng":2,"accuracy":3}}"""))
       }
 
+      test("a watch face without code and a square watch go where they can be shown") {
+        defaultBackend = AppSimulatorAglose.ID
+        pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxPerOwner = 20))
+        val apksim = runtime.apksim.copy(id = AppSimulatorAglose.ID, devices = listOf("watch"))
+        runtime.others = listOf(apksim)
+        fun engine(app: String, display: String? = null): String? {
+          val started =
+            pool.start(
+              app,
+              SimulatorMode.WATCH,
+              Kind.PAGE,
+              Tier.VIEWER,
+              "github:1",
+              setups = mapOf(SimulatorDevice.WATCH to SimulatorDeviceSetup(display)),
+            )
+          val session = assertIs<SimulatorSessions.Started.Ok>(started, "$started").session
+          pool.close(session.id)
+          return session.backend
+        }
+        assertEquals(AppSimulatorAglose.ID, engine("demo"))
+        assertEquals(AppSimulatorAglose.ID, engine("demo", "watch-small"))
+        assertEquals(null, engine("demo", "watch-square"), "apksim's watches are round")
+
+        registry.putConfig("face", SimulatorAppConfig())
+        val face =
+          SimulatorFixtures.apk("com.example.face", true, false, listOf("res/raw/watchface.xml"))
+        registry.installApk("face", SimulatorDevice.WATCH, face)
+        assertEquals(null, engine("face"))
+        runtime.others = listOf(apksim.copy(formatFaces = true))
+        assertEquals(AppSimulatorAglose.ID, engine("face"))
+      }
+
       test("an app names its own backend where the server names none") {
         pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
         runtime.others = listOf(runtime.apksim)

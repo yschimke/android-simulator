@@ -271,7 +271,10 @@ path to the operator's own copy, pulled from a Wear OS emulator (`android-simula
 pull --from-adb`). The runtime is the app, converted and cached in the face's place; the face is
 installed beside it and set as the watch face, over the watch's system UI, as `android-simulator
 --dwf-runtime <apk> face.apk` runs it. The runtime is proprietary: it is never downloaded, and an
-upload never supplies it. Without one, a face runs as it is.
+upload never supplies it. Without one, a face runs as it is. A session on `aglose` is given the same
+runtime (`--backend aglose --dwf-runtime <apk>`); without one, a face stays on this simulator.
+
+![Six faces in the Watch Face Format on apksim](design/evidence/apksim-format-faces/faces.png)
 
 ## Other backends
 
@@ -290,7 +293,8 @@ it, or would leave out something the app was set up with: an adb device, app dat
 simulator stored with keys in its keystore, which only it can read, another API level, a device it cannot be, a
 `fixture` with a command or an argument that apksim lacks (`bluetooth` with a BLE peripheral), `responders` other than
 those that answer serial Bluetooth sockets (`rfcomm` events) with such commands, `httpProxy` or
-`proxyCaPem`, a face without code, an app (either one of a pair) with no activity to start, or a backend that is unavailable.
+`proxyCaPem`, a square watch (apksim's are round), a face without code where there is no
+[runtime for it](#watch-face-format-faces), an app (either one of a pair) with no activity to start, or a backend that is unavailable.
 `sim-web` logs which and why, and the start's answer names the `backend` that runs. `"backend":
 "simulator"` asks for this simulator, in a start or in an app's config. With a default set, the page's
 menu starts on Automatic, which is a start that names none; `?backend=<id>` in the URL chooses for it.

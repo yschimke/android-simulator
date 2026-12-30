@@ -100,6 +100,13 @@ val AppSimulatorAgloseTest by testSuite {
         )
       }
 
+      test("a watch face without code is given the runtime that draws it") {
+        val runtime = File("/opt/dwf/runtime.apk")
+        val command = command(AppSimulatorDevice.WATCH, null, dwfRuntime = runtime)
+        assertEquals(runtime.path, command[command.indexOf("--dwf-runtime") + 1])
+        assertTrue("--dwf-runtime" !in command(AppSimulatorDevice.WATCH, null))
+      }
+
       test("a phone and its watch meet on a socket of the session's") {
         val shared = File("/work/s")
         val phone = AppSimulatorAglose.peer(AppSimulatorDevice.PHONE, shared)
@@ -172,6 +179,7 @@ private class AppSimulatorAgloseFixture {
     systemUi: Boolean = false,
     state: File? = null,
     peer: String? = null,
+    dwfRuntime: File? = null,
   ): List<String> =
     AppSimulatorAglose.command(
       java = File("/jdk/bin/java"),
@@ -187,6 +195,7 @@ private class AppSimulatorAgloseFixture {
       proxySocket = proxySocket,
       state = state,
       peer = peer,
+      dwfRuntime = dwfRuntime,
     )
 
   fun options(

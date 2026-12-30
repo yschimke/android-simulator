@@ -628,12 +628,17 @@ class SimulatorSessions(
       return Started.Unavailable("simulator_backend_unavailable", "$backend cannot run here: $it")
     }
     val sdk = setups.values.firstNotNullOfOrNull { it.sdk }
+    val undrawn =
+      setups.values.firstNotNullOfOrNull { setup ->
+        SimulatorDeviceProfile.of(setup.profile)?.takeIf { SimulatorBackends.lacks(backend, it) }
+      }
     return when {
       adb -> invalid("an adb device runs on the simulator only")
       restores && !chosen.restores -> invalid("a session on $backend starts afresh")
       mode.devices.size != 1 && !chosen.pairs -> invalid("a session on $backend is one device")
       mode.devices.any { it.id !in chosen.devices } ->
         invalid("$backend is one of ${chosen.devices}, not ${mode.id}")
+      undrawn != null -> invalid("$backend has no such display: ${undrawn.label}")
       sdk != null && sdk != chosen.sdk -> invalid("$backend runs API level ${chosen.sdk} only")
       else -> null
     }
@@ -1097,11 +1102,13 @@ class SimulatorSessions(
         SimulatorBackends.lacks(default, command, arguments)
       }
     val unanswered = responders?.lacks(default)
+    val (faces, others) = apks.partition(SimulatorAppRegistry::hasNoCode)
+    val showsFaces = runtime.backends().any { it.id == default && it.formatFaces }
     return when {
       lacks != null -> "its fixture sets $lacks"
       unanswered != null -> "its responders need $unanswered"
-      apks.any(SimulatorAppRegistry::hasNoCode) -> "it is a watch face without code"
-      apks.any(SimulatorAppRegistry::hasNoScreen) -> "it has no activity to start"
+      faces.isNotEmpty() && !showsFaces -> "it is a watch face without code"
+      others.any(SimulatorAppRegistry::hasNoScreen) -> "it has no activity to start"
       else -> null
     }
   }

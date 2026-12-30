@@ -30,6 +30,8 @@ data class SimulatorBackendV1(
    * data, a session that sleeps and a handoff need. The others start afresh.
    */
   val restores: Boolean = false,
+  /** Whether it shows a watch face without code of its own, in the Watch Face Format. */
+  val formatFaces: Boolean = false,
   /** Why it cannot run here now, in a few words; null when it can. */
   val unavailable: String? = null,
 )
@@ -48,6 +50,10 @@ object SimulatorBackends {
       AppSimulatorAglose.ID -> AppSimulatorAglose.lacks(command, arguments)
       else -> "`$command`"
     }
+
+  /** Whether [backend] cannot be [display]: every watch of apksim's is round. */
+  fun lacks(backend: String, display: SimulatorDeviceProfile): Boolean =
+    backend == AppSimulatorAglose.ID && display.device == SimulatorDevice.WATCH && !display.round
 
   /** The events of [SimulatorResponders.EVENTS] that [backend] sends. */
   fun events(backend: String): Set<String> =

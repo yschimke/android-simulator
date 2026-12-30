@@ -120,6 +120,10 @@ public object AppSimulatorAglose {
       val device = place.app.device
       val data = launch.restoreData[device]?.absoluteFile
       data?.let { AppDataArchive.forApksim(it, place.app.packageName) }
+      val dwfRuntime =
+        launch.dwfRuntime?.absoluteFile?.takeIf {
+          device == AppSimulatorDevice.WATCH && ApkPackage.isWatchFaceFormat(place.apk)
+        }
       AppSimulatorBridge.Plan(
         command =
           command(
@@ -139,12 +143,13 @@ public object AppSimulatorAglose {
             proxySocket = place.proxySocket,
             peer = place.shared?.let { peer(device, it) },
             data = data,
+            dwfRuntime = dwfRuntime,
             state =
               launch.state?.let { state ->
                 File(place.home, "state.json").apply { writeText(state.toString()) }
               },
           ),
-        reads = setOfNotNull(apksim, data),
+        reads = setOfNotNull(apksim, data, dwfRuntime),
       )
     }
   }
@@ -175,6 +180,7 @@ public object AppSimulatorAglose {
     state: File? = null,
     peer: String? = null,
     data: File? = null,
+    dwfRuntime: File? = null,
   ): List<String> = buildList {
     add("/usr/bin/env")
     // AgloseBridge.LAUNCHER_ENV, in the CLI's module.
@@ -188,6 +194,7 @@ public object AppSimulatorAglose {
     state?.let { addAll(listOf("--state", it.path)) }
     peer?.let { addAll(listOf("--peer", it)) }
     data?.let { addAll(listOf("--from-snapshot", it.path)) }
+    dwfRuntime?.let { addAll(listOf("--dwf-runtime", it.path)) }
     addAll(listOf("--form-factor", device.formFactor))
     // Its other kinds of network (a VPN, a captive portal) apksim does not start on: Wi-Fi there.
     network?.let { addAll(listOf("--network", if (it in NETWORKS) it else "wifi")) }
