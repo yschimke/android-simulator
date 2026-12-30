@@ -105,6 +105,8 @@ internal enum class ApkFormFactor(
     val hasWearSurfaces: Boolean = false,
     /** Whether it declares App Functions, which an agent, the app's own too, finds and calls. */
     val hasAppFunctions: Boolean = false,
+    /** Whether it has Firebase Auth, by the activity that its library declares. */
+    val hasFirebaseAuth: Boolean = false,
   )
 
   companion object {
@@ -168,7 +170,7 @@ internal enum class ApkFormFactor(
           return it
         }
       }
-      return decode(FileFacts.remember(apk, "form-factor-9") { encode(inspectNow(apk)) })
+      return decode(FileFacts.remember(apk, "form-factor-10") { encode(inspectNow(apk)) })
         ?: inspectNow(apk)
     }
 
@@ -182,6 +184,7 @@ internal enum class ApkFormFactor(
           "pushClient=${detected.isWatchFacePushClient}",
           "wearSurfaces=${detected.hasWearSurfaces}",
           "appFunctions=${detected.hasAppFunctions}",
+          "firebaseAuth=${detected.hasFirebaseAuth}",
         )
         .joinToString("\t")
 
@@ -205,6 +208,7 @@ internal enum class ApkFormFactor(
         isWatchFacePushClient = fields["pushClient"] == "true",
         hasWearSurfaces = fields["wearSurfaces"] == "true",
         hasAppFunctions = fields["appFunctions"] == "true",
+        hasFirebaseAuth = fields["firebaseAuth"] == "true",
       )
     }
 
@@ -230,6 +234,7 @@ internal enum class ApkFormFactor(
           isWatchFacePushClient = isPushClient,
           hasWearSurfaces = hasWearSurfaces(signals),
           hasAppFunctions = signals.components.any { APP_FUNCTION_SERVICE in it.actions },
+          hasFirebaseAuth = signals.components.any { it.name == FIREBASE_AUTH_ACTIVITY },
         )
       }
     }
@@ -315,6 +320,8 @@ internal enum class ApkFormFactor(
     const val WATCH_FEATURE = "android.hardware.type.watch"
     const val WATCH_FACE_FORMAT_PROPERTY = "com.google.wear.watchface.format.version"
     private const val APP_FUNCTION_SERVICE = "android.app.appfunctions.AppFunctionService"
+    private const val FIREBASE_AUTH_ACTIVITY =
+      "com.google.firebase.auth.internal.GenericIdpActivity"
 
     /**
      * A complication data source's and a Wear Widget's service actions (Glance Wear's widget

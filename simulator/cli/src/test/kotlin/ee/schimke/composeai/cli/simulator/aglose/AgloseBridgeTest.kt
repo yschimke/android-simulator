@@ -1513,6 +1513,23 @@ val AgloseBridgeTest by testSuite {
         )
       }
 
+      test("the Firebase Auth emulator is turned on and off, and tells its accounts") {
+        withGoogle.start(fresh = true)
+        val app = google.single()
+        app.answers["firebase-auth"] =
+          """{"on":false,"wiring":"wired","projectId":"p","users":[{"email":"a b"}],"at":"h:1"}"""
+        assertEquals(
+          """{"projectId":"p","authEmulator":false,"wiring":{"auth":{"status":"wired","target":"h:1"}}}""",
+          googleResult("""{"cmd":"firebase","authEmulator":false}""").toString(),
+        )
+        assertEquals(listOf("firebase-auth off", "firebase-auth"), app.sent.takeLast(2))
+        assertEquals(
+          """{"recordsCount":"1","userInfo":[{"email":"a b"}]}""",
+          googleResult("""{"cmd":"firebase","action":"authListUsers"}""").toString(),
+        )
+        assertContains(googleError("""{"cmd":"firebase","action":"clear"}"""), "not clear")
+      }
+
       test("the on-device model is the simulator's, through the plugin") {
         withGoogle.start(fresh = true)
         val app = google.single()

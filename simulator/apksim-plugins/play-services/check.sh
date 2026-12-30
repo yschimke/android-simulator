@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The apps of testapps/, each on Google's own client, used by hand through the plugin and then by their tests:
 #
-#   ./gradlew :simulator-apksim-plugin-play-services:jar
+#   ./gradlew :simulator-apksim-plugin-play-services:jar :simulator-apksim-plugin-firebase-auth:jar
 #   ./gradlew -p simulator/apksim-plugins/play-services/testapps assembleDebug assembleDebugAndroidTest
 #   export ANDROID_SIMULATOR_AGLOSE_APKSIM="$(scripts/aglose-source-build.sh main)"
 #   simulator/apksim-plugins/play-services/check.sh OUT_DIR [APP...]

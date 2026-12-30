@@ -1174,6 +1174,9 @@ internal class AgloseBridge(
           (if (playServices)
             listOf(PLUGIN, plugin(AgloseGoogle.PLUGIN).path) + AgloseGenAi.options(state)
           else emptyList()) +
+          (if (playServices && ApkFormFactor.inspect(apk).hasFirebaseAuth)
+            listOf(PLUGIN, plugin(AgloseFirebase.PLUGIN).path) + AgloseFirebase.options(rest)
+          else emptyList()) +
           (if (AgloseData.available(launcher)) listOf(PLUGIN, plugin("app-data").path)
           else emptyList()) +
           (if (ApkFormFactor.inspect(apk).hasAppFunctions)
@@ -1426,6 +1429,9 @@ ordinary options.
 --wifi, --cellular   whether each is on at the start: Wi-Fi is, mobile data is not
 --inspect-network    record what the app sends and receives from its start (the `http` command)
 --no-inspect-network start apksim without its network inspector
+--firebase-emulator auth=none
+                     leave the app's Firebase Auth on the real one, as --firebase-live does, instead of
+                     the simulator's own emulator; auth=builtin has the emulator with --firebase-live
 --network-replay HAR answer the app's requests from a recording; one it lacks gets a 599
 --project DIR        the app's Gradle build: the `reload` command builds the APK again and starts the
                      app on it, its data kept. --module (app) and --variant (debug) say which APK

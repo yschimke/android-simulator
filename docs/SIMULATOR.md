@@ -492,8 +492,9 @@ error here too.
   the `message` is the app's, and `clear`; no names, tokens or errors to set), `passkeys` (`add` with `rpId`, `userId` and
   `userName`, and `clear`), `restoreCredential` (`state`, `clear`), `ads` (`adOutcome`, `errorCode`;
   no advertising id), `blockstore`
-  (`state`, `put` with a `value`, `clear`), `referrer` (its text) and `firebase` (`fcmSend` with
-  `data` and `notification`, `fcmToken`), `sms` (`from` and `body`, to Play services' SMS Retriever and
+  (`state`, `put` with a `value`, `clear`), `referrer` (its text) and `firebase` (`status`, `fcmSend` with
+  `data` and `notification`, `fcmToken`, `authListUsers`, and `authEmulator` for the simulator's own [Auth
+  emulator](#sign-in-with-google-into-firebase-auth)), `sms` (`from` and `body`, to Play services' SMS Retriever and
   User Consent only: with no app waiting there it is an error, as apksim delivers no text messages) and `gmsLocation` (`lat`
   and `lng`, `available`, `settingsEnabled`, `activity` with `confidence`, which stays until `clear`,
   and `geofence` with `transition`), and `pay` (as the simulator's,
@@ -8081,7 +8082,9 @@ emulation** for Firebase services that have no official emulator:
   Firebase control panel, turns it on in a running app (one that initialises Firebase itself,
   after `Application.onCreate()`, needs this) and `false` turns it off. Firebase's SDK has
   no way back from an emulator, so off leaves the app on it, refusing new sign-ins (an account
-  signed in stays so). As with the real emulator, nobody signs the tokens, so an app's own server
+  signed in stays so). The apksim backend has it too, with `authEmulator`, `authListUsers`, `--firebase-live` and
+  `--firebase-emulator auth=none` or `auth=builtin`; there the app stays signed in after a `restart`, and `auth=none` leaves it on the
+  real Firebase. As with the real emulator, nobody signs the tokens, so an app's own server
   that verifies them refuses them, however signed in the app looks.
   <a id="refused-sign-in"></a>Logcat then has a `SimulatorSignIn` warning for each refusal, and the
   [error report](design/SIMULATOR_ERRORS.md) an entry, with the server's own reason: Confetti says only "Error while adding bookmark".

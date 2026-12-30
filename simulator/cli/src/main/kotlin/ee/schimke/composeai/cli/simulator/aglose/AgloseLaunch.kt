@@ -341,6 +341,16 @@ internal sealed interface AgloseLaunch {
           "--apps" -> directory = File(value())
           AgloseBridge.INSPECT,
           AgloseBridge.NO_INSPECT -> network += flag
+          AgloseFirebase.LIVE -> passed += flag
+          AgloseFirebase.EMULATOR ->
+            value().let {
+              if (it !in AgloseFirebase.EMULATORS) {
+                throw Unsupported(
+                  "apksim takes only $flag ${AgloseFirebase.EMULATORS.joinToString(" or ")}, not $it",
+                )
+              }
+              passed += listOf(flag, it)
+            }
           AgloseBridge.REPLAY -> network += listOf(flag, value())
           "--network-replay-miss" ->
             value().let {

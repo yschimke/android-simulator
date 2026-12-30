@@ -1,0 +1,6 @@
+<!-- What google-services.json becomes. No such project exists. -->
+<resources>
+  <string name="google_app_id" translatable="false">1:123456789012:android:0123456789abcdef</string>
+  <string name="google_api_key" translatable="false">made-up-key</string>
+  <string name="project_id" translatable="false">demo-fixture</string>
+</resources>

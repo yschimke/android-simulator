@@ -27,8 +27,9 @@ bump `apksimPluginApi`.
 | [`inspect`](inspect/README.md) | What looks into a running app: StrictMode, leaked activities, the Material theme |
 | [`app-data`](app-data/README.md) | What the app keeps (databases, preferences, DataStores) and what its content providers answer |
 | [`app-functions`](app-functions/README.md) | App Functions: an app that finds and calls its own |
+| [`firebase-auth`](firebase-auth/README.md) | The simulator's own Firebase Auth emulator, where the made-up Google account can sign in |
 | [`host`](host/README.md) | Links, shares, file pickers and the clipboard, for the desktop window |
 | [`wear-renderers`](wear-renderers/README.md) | The simulator's own renderers for Wear tiles and widgets. Not in the distribution yet |
 | [`watch-face-push`](watch-face-push/README.md) | Watch Face Push: the watch faces that an app installs |
 
-Each but `host` has a `check.sh`, which drives a real app on apksim. `apksim-plugins.yml` runs them in CI.
+Each but `host` has a `check.sh` (`firebase-auth` is in that of `play-services`), which drives a real app on apksim. `apksim-plugins.yml` runs them in CI.

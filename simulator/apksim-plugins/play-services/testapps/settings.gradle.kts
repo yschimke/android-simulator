@@ -33,6 +33,7 @@ rootProject.name = "play-services-testapps"
 include(
   ":ads",
   ":cast",
+  ":firebaseauth",
   ":genai",
   ":home",
   ":location",

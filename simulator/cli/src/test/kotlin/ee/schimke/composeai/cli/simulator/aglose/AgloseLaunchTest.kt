@@ -134,6 +134,17 @@ val AgloseLaunchTest by testSuite {
         }
       }
 
+      test("Firebase Auth is on the simulator's emulator unless the launch says otherwise") {
+        val off = listOf(AgloseBridge.PLUGIN_OPTION, "firebase-auth.on=false")
+        fun options(vararg args: String) = AgloseFirebase.options(bridge("a.apk", *args))
+        assertEquals(emptyList(), options())
+        assertEquals(off, options("--firebase-live"))
+        assertEquals(off, options("--firebase-emulator", "auth=none"))
+        assertEquals(emptyList(), options("--firebase-live", "--firebase-emulator=auth=builtin"))
+        val suite = of("a.apk", "--firebase-emulator", "firestore", "--backend", "aglose")
+        assertContains(assertIs<AgloseLaunch.Refused>(suite).message, "not firestore")
+      }
+
       test("a scenario's runner gets the bridge with no window, and its own options stay with it") {
         val runner =
           arrayOf(

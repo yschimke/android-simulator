@@ -261,6 +261,34 @@ public class BuiltInAuthEmulatorTest {
   }
 
   @Test
+  public void whoeverKeepsTheAccountsHearsOfEachBeforeTheAppDoes() throws Exception {
+    JSONObject[] kept = new JSONObject[1];
+    BuiltInAuthEmulator[] made = new BuiltInAuthEmulator[1];
+    made[0] =
+        new BuiltInAuthEmulator(
+            () -> PROJECT,
+            () -> now,
+            () -> {
+              try {
+                kept[0] = made[0].save();
+              } catch (org.json.JSONException e) {
+                throw new AssertionError(e);
+              }
+            });
+    at = made[0].start();
+    try {
+      google(googleToken("g-1", "a@example.com"));
+      assertEquals(1, kept[0].getJSONArray("users").length());
+      made[0].setEnabled(false);
+      made[0].reset();
+      assertTrue(made[0].enabled());
+      assertEquals(0, made[0].save().getJSONArray("users").length());
+    } finally {
+      made[0].stop();
+    }
+  }
+
+  @Test
   public void theSpecNamesItForAuthOnly() {
     FirebaseEmulatorConfig config =
         FirebaseEmulatorConfig.parseSpec("auth=builtin,firestore=8080", null);

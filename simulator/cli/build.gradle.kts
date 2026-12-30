@@ -216,6 +216,7 @@ dependencies {
   add("simulatorLeaks", project(":simulator-leaks"))
   add("apksimPlugins", project(":simulator-apksim-plugin-app-data"))
   add("apksimPlugins", project(":simulator-apksim-plugin-app-functions"))
+  add("apksimPlugins", project(":simulator-apksim-plugin-firebase-auth"))
   add("apksimPlugins", project(":simulator-apksim-plugin-host"))
   add("apksimPlugins", project(":simulator-apksim-plugin-inspect"))
   add("apksimPlugins", project(":simulator-apksim-plugin-play-services"))

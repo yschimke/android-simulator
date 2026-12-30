@@ -488,8 +488,12 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
     }
   }
 
-  private fun firebase(request: JsonObject): JsonObject =
-    when (val action = request.string("action")) {
+  private fun firebase(request: JsonObject): JsonObject {
+    request.boolean("authEmulator")?.let { AgloseFirebase.turn(app(), it) }
+    return when (val action = request.string("action")) {
+      null,
+      "status" -> AgloseFirebase.status(app())
+      "authListUsers" -> AgloseFirebase.users(app())
       // Only the plugin gives the app's client a token.
       "fcmToken" ->
         buildJsonObject {
@@ -511,8 +515,9 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
           put("status", act("${if (enabled) "fcm" else "push"} $message"))
         }
       }
-      else -> unsupported("firebase", "$action", "fcmSend or fcmToken")
+      else -> unsupported("firebase", action, "status, authListUsers, fcmSend or fcmToken")
     }
+  }
 
   private fun status(status: String) = buildJsonObject { put("status", status) }
 
@@ -596,7 +601,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
         "nearby" to AgloseNearby.FIELDS,
         "gmsHome" to AgloseHome.FIELDS,
         "credentials" to AgloseCredentials.FIELDS,
-        "firebase" to setOf("action", "data", "notification"),
+        "firebase" to setOf("action", "data", "notification", "authEmulator"),
       )
 
     /**

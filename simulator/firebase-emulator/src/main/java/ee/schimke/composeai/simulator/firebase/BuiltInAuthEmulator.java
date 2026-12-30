@@ -72,13 +72,23 @@ public final class BuiltInAuthEmulator {
   /** By local id, in the order they were created. Guarded by this. */
   private final Map<String, User> users = new LinkedHashMap<>();
 
+  /** Run after each request that may have changed the accounts, before its answer goes out. */
+  private final Runnable changed;
+
   private HttpServer server;
   private volatile boolean enabled = true;
 
   /** [projectId] is the app's Firebase project, for its tokens; [clock] the device's time. */
   public BuiltInAuthEmulator(Supplier<String> projectId, LongSupplier clock) {
+    this(projectId, clock, () -> {});
+  }
+
+  /** One whose accounts are to be kept elsewhere: [changed] runs before each answer, unlocked. */
+  public BuiltInAuthEmulator(
+      Supplier<String> projectId, LongSupplier clock, Runnable changed) {
     this.projectId = projectId;
     this.clock = clock;
+    this.changed = changed;
   }
 
   /** Starts it on a free loopback port, once; where it listens. */
@@ -125,6 +135,7 @@ public final class BuiltInAuthEmulator {
     try {
       String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
       reply = answer(exchange, body);
+      changed.run();
     } catch (Refusal e) {
       status = 400;
       reply = error(400, e.getMessage());
@@ -584,6 +595,12 @@ public final class BuiltInAuthEmulator {
     JSONArray all = new JSONArray();
     for (User user : users.values()) all.put(describe(user));
     return new JSONObject().put("enabled", enabled).put("users", all);
+  }
+
+  /** Without accounts, and on, as a new one. */
+  public synchronized void reset() {
+    enabled = true;
+    users.clear();
   }
 
   public synchronized void load(JSONObject saved) throws JSONException {

@@ -106,6 +106,11 @@ include(":simulator-apksim-plugin-app-functions")
 project(":simulator-apksim-plugin-app-functions").projectDir =
   file("simulator/apksim-plugins/app-functions")
 
+include(":simulator-apksim-plugin-firebase-auth")
+
+project(":simulator-apksim-plugin-firebase-auth").projectDir =
+  file("simulator/apksim-plugins/firebase-auth")
+
 include(":simulator-apksim-plugin-host")
 
 project(":simulator-apksim-plugin-host").projectDir = file("simulator/apksim-plugins/host")
