@@ -280,13 +280,14 @@
   function initPlan(modes, wanted) {
     planModes = modes;
     const all = DEVICES.filter((d) => modes.includes(d) || (PAIRED_DEVICES.includes(d) && modes.includes('paired')));
-    // A backend is offered an app it has a device for, and then only on those devices, one at a time.
+    // A backend is offered an app it has a device for, and then only on those devices, and in pairs where
+    // it has those.
     const sel = $('sim-backend');
     for (const o of sel.options) { const b = BACKENDS.find((x) => x.id === o.value); if (b) o.disabled = all.length > 0 && !all.some((d) => b.devices.includes(d)); }
     if (sel.selectedOptions[0] && sel.selectedOptions[0].disabled) { sel.value = ''; describeBackend(); }
     const backend = chosenBackend();
     available = all.filter((d) => !backend || backend.devices.includes(d));
-    pairable = !backend && modes.includes('paired');
+    pairable = (!backend || !!backend.pairs) && modes.includes('paired');
     for (const [d, card] of cards) if (!available.includes(d)) { card.wrap.remove(); cards.delete(d); }
     const shown =
       wanted === 'paired' && pairable ? PAIRED_DEVICES.slice()
@@ -445,8 +446,8 @@
   // Start [list]: with no session, a session that starts them (and holds the app's other devices,
   // waiting); with one, each joins it once it is live.
   async function startDevices(list) {
-    if (!session && chosenBackend()) list = list.slice(0, 1);
     const pairedStart = pairable && list.every((d) => PAIRED_DEVICES.includes(d));
+    if (!session && chosenBackend() && !pairedStart) list = list.slice(0, 1);
     if (!session) {
       for (const d of available) {
         if (!list.includes(d) && plan.get(d).state === 'idle' && (!pairedStart || !PAIRED_DEVICES.includes(d))) {
@@ -468,8 +469,9 @@
     }
     now.forEach((d) => { plan.get(d).initial = true; });
     const backend = chosenBackend();
-    if (backend) now.splice(1).forEach((d) => { plan.get(d).state = 'idle'; });
-    const sessionSet = !backend && pairable && now.length && now.every((d) => PAIRED_DEVICES.includes(d)) ? PAIRED_DEVICES : now;
+    const pair = pairable && now.length && now.every((d) => PAIRED_DEVICES.includes(d));
+    if (backend && !pair) now.splice(1).forEach((d) => { plan.get(d).state = 'idle'; });
+    const sessionSet = pair ? PAIRED_DEVICES : now;
     const devices = sessionSet.map((d) => {
       const p = plan.get(d), entry = { device: d, start: now.includes(d) };
       if (p.profile && p.profile !== (profilesOf(d)[0] || {}).id) entry.profile = p.profile;
@@ -2426,7 +2428,7 @@ if (s.canvas) {
     // Always there while a session runs, as the server may have chosen, and not what it usually does.
     $('sim-engine').hidden = !offersBackends();
     $('sim-engine').textContent = 'Engine: ' + backendName(m.backend);
-    if (m.backend) say('Running on ' + backendName(m.backend) + (m.limits && m.limits.length ? ': ' + m.limits.join('; ') : '') + '.');
+    if (m.backend && !cfg.embed) say('Running on ' + backendName(m.backend) + (m.limits && m.limits.length ? ': ' + m.limits.join('; ') : '') + '.');
   }
   function deviceMenu(device) {
     const allowed = allowedNow();

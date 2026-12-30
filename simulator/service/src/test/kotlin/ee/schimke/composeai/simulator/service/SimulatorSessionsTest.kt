@@ -226,7 +226,7 @@ val SimulatorSessionsTest by testSuite {
         assertTrue("location" in sent, "$sent")
         assertFalse("fontScale" in sent, "$sent")
         assertTrue(s.readsLogs, "a member reads their app's log on any backend")
-        // Its picture and its times are not the simulator's.
+        // Picked by name here, so its picture is not the app's; nor are its times the simulator's.
         now.addAndGet(3_000)
         pool.frame(s, SimulatorDevice.PHONE, force = true)
         assertEquals(emptyList(), shots)
@@ -294,7 +294,7 @@ val SimulatorSessionsTest by testSuite {
         val config = registry.get("demo")!!.config
         val embed = SimulatorEmbedPolicy(enabled = true, origins = listOf("https://example.com"))
         registry.putConfig("demo", config.copy(embed = embed))
-        assertEquals(null, engine(kind = Kind.EMBED))
+        assertEquals("apksim", engine(kind = Kind.EMBED))
         registry.putConfig("demo", config.copy(network = "wifi", httpProxy = "mock:1080"))
         assertEquals(null, engine())
         val fixture = JsonObject(mapOf("battery" to JsonObject(mapOf("level" to JsonPrimitive(5)))))
@@ -351,6 +351,29 @@ val SimulatorSessionsTest by testSuite {
         assertTrue("backend must be" in SimulatorAppConfig(backend = "none").problem()!!)
       }
 
+      test("the app's picture is of what a start gives by default") {
+        defaultBackend = "apksim"
+        pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxPerOwner = 20))
+        runtime.others = listOf(runtime.apksim)
+        val shots = mutableListOf<String?>()
+        pool.onStartupFrame = { session, _ -> shots += session.backend }
+        fun shotOf(backend: String?) {
+          val s = assertIs<SimulatorSessions.Started.Ok>(startOn(backend)).session
+          boot(s)
+          now.addAndGet(3_000)
+          pool.frame(s, SimulatorDevice.PHONE, force = true)
+          pool.close(s.id)
+        }
+        shotOf(null)
+        assertEquals(listOf<String?>("apksim"), shots)
+        shotOf(SimulatorBackends.SIMULATOR)
+        assertEquals(1, shots.size, "the simulator, picked by name, is not what others get")
+        // What the default cannot run is the simulator's, picture and all.
+        runtime.others = listOf(runtime.apksim.copy(unavailable = "no Android CLI"))
+        shotOf(null)
+        assertEquals(listOf("apksim", null), shots)
+      }
+
       test("a backend is refused what it cannot run") {
         pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
         fun code(started: SimulatorSessions.Started) =
@@ -360,7 +383,6 @@ val SimulatorSessionsTest by testSuite {
         assertEquals("simulator_backend_invalid", code(startOn("other")))
         assertEquals("simulator_backend_invalid", code(startOn("apksim", SimulatorMode.PAIRED)))
         assertEquals("simulator_backend_invalid", code(startOn("apksim", SimulatorMode.WATCH)))
-        assertEquals("simulator_backend_invalid", code(startOn("apksim", kind = Kind.EMBED)))
         val sdk36 = mapOf(SimulatorDevice.PHONE to SimulatorDeviceSetup(sdk = 36))
         assertEquals("simulator_backend_invalid", code(startOn("apksim", setups = sdk36)))
         runtime.others = listOf(runtime.apksim.copy(unavailable = "no Android CLI"))
@@ -1934,7 +1956,7 @@ private class SimulatorSessionsFixture {
   }
 
   fun startOn(
-    backend: String,
+    backend: String?,
     mode: SimulatorMode = SimulatorMode.PHONE,
     kind: Kind = Kind.PAGE,
     setups: Map<SimulatorDevice, SimulatorDeviceSetup> = emptyMap(),

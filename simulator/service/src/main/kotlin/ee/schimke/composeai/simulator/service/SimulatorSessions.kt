@@ -183,6 +183,11 @@ class SimulatorSessions(
      * ([SimulatorKeptData]); null for a session that keeps none.
      */
     internal val keepAs: String? = null,
+    /**
+     * Whether it runs on what a start that names no backend gets: its first screen is then the
+     * app's picture ([onStartupFrame]).
+     */
+    internal val usualBackend: Boolean = true,
   ) {
     /** Whether its app data is still to be kept: not once told to forget, or refused what was. */
     @Volatile internal var keeping: Boolean = keepAs != null
@@ -592,13 +597,12 @@ class SimulatorSessions(
 
   /**
    * Why a session on [backend] cannot be [mode] with [setups], or null when it can (always, with
-   * none): one device it can be, or a pair where it has those, from the page, at its own API level,
-   * started afresh.
+   * none): one device it can be, or a pair where it has those, at its own API level, started
+   * afresh.
    */
   private fun refusedBackend(
     backend: String?,
     mode: SimulatorMode,
-    kind: Kind,
     setups: Map<SimulatorDevice, SimulatorDeviceSetup>,
     afresh: Boolean,
   ): Started? {
@@ -613,7 +617,6 @@ class SimulatorSessions(
     }
     val sdk = setups.values.firstNotNullOfOrNull { it.sdk }
     return when {
-      kind != Kind.PAGE -> invalid("an embedded session runs on the simulator only")
       !afresh -> invalid("a session on $backend starts afresh")
       mode.devices.size != 1 && !chosen.pairs -> invalid("a session on $backend is one device")
       mode.devices.any { it.id !in chosen.devices } ->
@@ -644,7 +647,6 @@ class SimulatorSessions(
     configured: String?,
     appId: String,
     mode: SimulatorMode,
-    kind: Kind,
     setups: Map<SimulatorDevice, SimulatorDeviceSetup>,
     afresh: Boolean,
     needsSimulator: (default: String) -> String?,
@@ -653,7 +655,7 @@ class SimulatorSessions(
     val default =
       (configured ?: defaultBackend)?.takeIf { it != SimulatorBackends.SIMULATOR } ?: return null
     val why =
-      when (val refused = refusedBackend(default, mode, kind, setups, afresh)) {
+      when (val refused = refusedBackend(default, mode, setups, afresh)) {
         null -> needsSimulator(default)
         is Started.Invalid -> refused.reason
         is Started.Unavailable -> refused.reason
@@ -662,6 +664,10 @@ class SimulatorSessions(
     onLog("serve: simulator: $appId ${mode.id} runs on the simulator, not $default: $why")
     return null
   }
+
+  /** Whether [asked] is what a session that named nothing would run on, as [backendOf] has it. */
+  private fun isUsual(asked: String?, configured: String?): Boolean =
+    asked == null || asked == (configured ?: defaultBackend ?: SimulatorBackends.SIMULATOR)
 
   fun start(
     appId: String,
@@ -776,14 +782,14 @@ class SimulatorSessions(
     }
     val afresh = !adb && resume.isEmpty()
     val engine =
-      backendOf(backend, app.config.backend, appId, mode, kind, setups, afresh) { default ->
+      backendOf(backend, app.config.backend, appId, mode, setups, afresh) { default ->
         when {
           keepAs != null -> "its data is kept"
           app.config.httpProxy != null || app.config.proxyCaPem != null -> "it has its own proxy"
           else -> needsSimulator(default, fixture, responders, apks.values)
         }
       }
-    refusedBackend(engine, mode, kind, setups, afresh)?.let {
+    refusedBackend(engine, mode, setups, afresh)?.let {
       return it
     }
     val needMb =
@@ -866,6 +872,7 @@ class SimulatorSessions(
             version = release?.version ?: installed.firstNotNullOfOrNull { it.version },
             guest = guest,
             keepAs = keepAs,
+            usualBackend = isUsual(backend, app.config.backend),
           )
           .also {
             for ((device, h) in resume) {
@@ -946,11 +953,10 @@ class SimulatorSessions(
       SimulatorRuntime.Availability.Ready -> Unit
     }
     val engine =
-      backendOf(backend, project.backend, appId, mode, Kind.PAGE, setups, afresh = true) { default
-        ->
+      backendOf(backend, project.backend, appId, mode, setups, afresh = true) { default ->
         needsSimulator(default, fixture, responders, apks.values)
       }
-    refusedBackend(engine, mode, Kind.PAGE, setups, afresh = true)?.let {
+    refusedBackend(engine, mode, setups, afresh = true)?.let {
       return it
     }
     val needMb = estimateMb(appId, mode, backend = engine)
@@ -1019,6 +1025,7 @@ class SimulatorSessions(
             version = build.shortSha(),
             guest = guest,
             startLink = startLink,
+            usualBackend = isUsual(backend, project.backend),
           )
           .also {
             sessions[it.id] = it
@@ -1943,8 +1950,7 @@ class SimulatorSessions(
       invalidDevices(session.mode, mapOf(device to it), emptySet())?.let { invalid ->
         return invalid.reason
       }
-      val refused =
-        refusedBackend(session.backend, session.mode, session.kind, mapOf(device to it), true)
+      val refused = refusedBackend(session.backend, session.mode, mapOf(device to it), true)
       if (refused is Started.Invalid) return refused.reason
     }
     if (!wake(session)) {
@@ -2699,8 +2705,8 @@ class SimulatorSessions(
 
   private fun offerStartup(session: Session, frame: Frame) {
     val callback = onStartupFrame ?: return
-    // The app's picture is the simulator's, which is what a start gives by default.
-    if (session.backend != null) return
+    // The app's picture is of what a start gives by default, not of a backend picked for a look.
+    if (!session.usualBackend) return
     val liveAt = session.firstLiveAtMillis ?: return
     val since = clock() - liveAt
     if (since < STARTUP_SETTLE_MILLIS || since > STARTUP_WINDOW_MILLIS) return

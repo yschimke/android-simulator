@@ -279,19 +279,20 @@ A session can run on another engine than this simulator. The app's page then has
 (apksim, android-simulator, Android CLI), and names the engine while a session runs; a session's start takes `"backend": "<id>"`, and `/status.json` lists each under `backends` with why it
 is unavailable, if it is. The session's lane names the `commands` that the backend answers, its
 `limits` and what is `missing`; the page hides the rest. Such a session is one app on one device,
-or on `aglose` a phone and a watch, paired. It cannot be embedded, takes no API level, skips fixture steps that the backend has no command
+or on `aglose` a phone and a watch, paired. It takes no API level, skips fixture steps that the backend has no command
 for, and ends where another would hibernate.
 
 **The default.** A start that names no `backend` runs on this simulator, unless the app's config names
 another (`"backend": "aglose"`, in a project's config too) or, for the apps that name none,
 `SIM_DEFAULT_BACKEND` does. Such a session still runs on this simulator where the default cannot run
-it, or would leave out something the app was set up with: an embed, a handoff, an adb device, kept app data, another API level, a device it cannot be, a
+it, or would leave out something the app was set up with: a handoff, an adb device, kept app data, another API level, a device it cannot be, a
 `fixture` with a command or an argument that apksim lacks (`bluetooth` with a BLE peripheral), `responders` other than
 those that answer serial Bluetooth sockets (`rfcomm` events) with such commands, `httpProxy` or
 `proxyCaPem`, a face without code, an app (either one of a pair) with no activity to start, or a backend that is unavailable.
 `sim-web` logs which and why, and the start's answer names the `backend` that runs. `"backend":
 "simulator"` asks for this simulator, in a start or in an app's config. With a default set, the page's
 menu starts on Automatic, which is a start that names none; `?backend=<id>` in the URL chooses for it.
+The index page's picture of an app is of the backend that such a start gives, never of one picked by name.
 
 **Its network** is this simulator's: none, or the hosts of [`allowHosts`, and those asked
 about](#security-model) through the jail's `SandboxProxy`, at ports 80 and 443. The bridge listens on a loopback
