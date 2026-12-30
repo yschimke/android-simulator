@@ -77,10 +77,22 @@ public final class ee/schimke/composeai/simulator/launch/ApkConverter {
 }
 
 public final class ee/schimke/composeai/simulator/launch/AppDataArchive {
+	public static final field APKSIM_ABOUT Ljava/lang/String;
 	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/AppDataArchive;
 	public static final field MAX_BYTES I
+	public final fun forApksim (Ljava/io/File;Ljava/lang/String;)V
+	public final fun layoutOf ([B)Lee/schimke/composeai/simulator/launch/AppDataArchive$Layout;
 	public final fun unzip ([BLjava/io/File;)V
 	public final fun zip (Ljava/io/File;)[B
+}
+
+public final class ee/schimke/composeai/simulator/launch/AppDataArchive$Layout : java/lang/Enum {
+	public static final field APKSIM Lee/schimke/composeai/simulator/launch/AppDataArchive$Layout;
+	public static final field SIMULATOR Lee/schimke/composeai/simulator/launch/AppDataArchive$Layout;
+	public static final field SIMULATOR_WITH_KEYS Lee/schimke/composeai/simulator/launch/AppDataArchive$Layout;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/AppDataArchive$Layout;
+	public static fun values ()[Lee/schimke/composeai/simulator/launch/AppDataArchive$Layout;
 }
 
 public final class ee/schimke/composeai/simulator/launch/AppSimulatorAdb {

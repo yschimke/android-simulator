@@ -279,13 +279,15 @@ A session can run on another engine than this simulator. The app's page then has
 (apksim, android-simulator, Android CLI), and names the engine while a session runs; a session's start takes `"backend": "<id>"`, and `/status.json` lists each under `backends` with why it
 is unavailable, if it is. The session's lane names the `commands` that the backend answers, its
 `limits` and what is `missing`; the page hides the rest. Such a session is one app on one device,
-or on `aglose` a phone and a watch, paired. It takes no API level, skips fixture steps that the backend has no command
-for, and ends where another would hibernate.
+or on `aglose` a phone and a watch, paired. It takes no API level, and skips fixture steps that the backend has no command
+for. On `aglose` it sleeps, [keeps its data](#app-data-kept-between-sessions) and moves to the desktop app and back as
+one of this simulator does; on any other backend it ends where another would hibernate.
 
 **The default.** A start that names no `backend` runs on this simulator, unless the app's config names
 another (`"backend": "aglose"`, in a project's config too) or, for the apps that name none,
 `SIM_DEFAULT_BACKEND` does. Such a session still runs on this simulator where the default cannot run
-it, or would leave out something the app was set up with: a handoff, an adb device, kept app data, another API level, a device it cannot be, a
+it, or would leave out something the app was set up with: an adb device, app data (kept, or of a handoff) that this
+simulator stored with keys in its keystore, which only it can read, another API level, a device it cannot be, a
 `fixture` with a command or an argument that apksim lacks (`bluetooth` with a BLE peripheral), `responders` other than
 those that answer serial Bluetooth sockets (`rfcomm` events) with such commands, `httpProxy` or
 `proxyCaPem`, a face without code, an app (either one of a pair) with no activity to start, or a backend that is unavailable.
@@ -515,7 +517,7 @@ It can hold the person's sign-ins, so:
 - **It is one account's.** It is filed under GitHub's number for the account, not the login, which
   can change hands; on a server with a shared sign-in token, under the browser. Nobody else's session
   is given it, the operator's included. Guests, embeds, adb sessions, PR builds and
-  [other backends](#other-backends) keep none, and a sign-in from before the number was recorded has
+  [other backends](#other-backends) than `aglose` keep none, and a sign-in from before the number was recorded has
   to be made again (`403 simulator_keep_refused`).
 - **It is one signer's.** `sim-web` gives it to the same APK, or to one of the same package whose
   signature it has verified and whose certificates are the same, for every device of the session. Any
@@ -528,6 +530,11 @@ It can hold the person's sign-ins, so:
   `SIM_KEEP_DATA_MB` (1024) in all, the least recently used first; and at once when the person
   presses **Forget**, which also stops a session still running from keeping any.
   `SIM_KEEP_DATA_DAYS=0` turns the feature off and deletes what was kept.
+
+**Between engines.** What this simulator kept, a session on `aglose` starts from too, without its
+keystore keys and permissions. If there are keys in it, the session that would have run on `aglose`
+as the default runs on this simulator, and one that names `aglose` is refused that data and says
+so. What `aglose` kept, only `aglose` reads.
 
 There is one copy per account and app: a new session that keeps data ends the account's other one,
 and waits for it to leave its data. Data that could not be read, put back or stored leaves what was

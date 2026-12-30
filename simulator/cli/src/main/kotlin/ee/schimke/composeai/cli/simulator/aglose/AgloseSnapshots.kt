@@ -1,9 +1,11 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
 import ee.schimke.composeai.cli.simulator.NamedSnapshots
+import ee.schimke.composeai.simulator.launch.AppDataArchive
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
 import java.io.File
 import java.nio.file.Files
+import java.util.Base64
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -49,6 +51,24 @@ internal class AgloseSnapshots(
       put("hostPath", to.path)
       put("files", saved["files"] ?: JsonPrimitive(0))
       saved["notes"]?.let { put("notes", it) }
+    }
+  }
+
+  /** What the app keeps, zipped into the answer: for a host that cannot read this one's files. */
+  fun export(): JsonObject {
+    val work = Files.createTempDirectory("export-data").toFile()
+    try {
+      val snapshot = work.resolve("data")
+      val saved = saveData(snapshot)
+      val zip = AppDataArchive.zip(snapshot)
+      return buildJsonObject {
+        put("files", saved["files"] ?: JsonPrimitive(0))
+        put("bytes", zip.size)
+        put("zip", Base64.getEncoder().encodeToString(zip))
+        saved["notes"]?.let { put("notes", it) }
+      }
+    } finally {
+      SandboxFiles.deleteTree(work)
     }
   }
 
@@ -135,13 +155,14 @@ internal class AgloseSnapshots(
       mapOf(
         "snapshot" to setOf("save", "overwrite", "list", "all", "delete"),
         "snapshotData" to setOf("to"),
+        "exportData" to emptySet(),
       )
 
     /** apksim's launch option that starts the app from what [ABOUT] is in. */
     const val FROM = "--data-from"
 
     /** What apksim's `data save` writes beside the data, and the simulator's snapshots lack. */
-    const val ABOUT = "apksim-data.json"
+    const val ABOUT = AppDataArchive.APKSIM_ABOUT
 
     private const val META = "snapshot.json"
     private const val OURS = "robolectric"

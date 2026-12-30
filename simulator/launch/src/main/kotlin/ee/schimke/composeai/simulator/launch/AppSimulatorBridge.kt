@@ -58,15 +58,15 @@ internal object AppSimulatorBridge {
     devices: Set<AppSimulatorDevice>,
     backend: String,
     pairs: Boolean = false,
+    restores: Boolean = false,
   ): List<AppSimulatorApp> {
     val pair = pairs && launch.apks.keys == PAIR
     require((launch.apks.size == 1 || pair) && launch.installs.values.all { it.isEmpty() }) {
       "a session on $backend is one app on one device" +
         if (pairs) ", or a phone and a watch" else ""
     }
-    require(launch.restoreData.isEmpty() && launch.plugins.isEmpty()) {
-      "a session on $backend starts afresh and without plugins"
-    }
+    require(restores || launch.restoreData.isEmpty()) { "a session on $backend starts afresh" }
+    require(launch.plugins.isEmpty()) { "a session on $backend starts without plugins" }
     return launch.apks.map { (device, apk) ->
       require(device in devices) { "$backend is no ${device.id}" }
       AppSimulatorApp(device, ApkPackage.name(apk) ?: apk.nameWithoutExtension)

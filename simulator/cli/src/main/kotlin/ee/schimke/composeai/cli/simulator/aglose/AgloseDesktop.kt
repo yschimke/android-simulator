@@ -423,8 +423,8 @@ internal class AgloseDesktop private constructor(private val options: Options) {
         }
       if (profile?.originFile?.isFile == true) {
         return unable(
-          "$pkg came from a simulator server and goes back to it with its data, which only the " +
-            "simulator's can (or --no-profile)",
+          "$pkg came from a simulator server with the simulator's data, and goes back to it with " +
+            "that (or --no-profile)",
         )
       }
       val options =

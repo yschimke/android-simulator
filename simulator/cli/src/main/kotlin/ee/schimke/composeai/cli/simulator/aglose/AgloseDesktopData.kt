@@ -1,6 +1,7 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
 import ee.schimke.composeai.cli.simulator.desktop.DesktopProfile
+import ee.schimke.composeai.simulator.launch.AppDataArchive
 import java.io.File
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -58,6 +59,21 @@ internal object AgloseDesktopData {
     apksim.commit(to)
     return "$pkg starts on apksim with a copy of its data in the simulator; from now on each " +
       "keeps its own"
+  }
+
+  /**
+   * Puts the app data [zip] a simulator server handed over (null: none) where the engine it is of
+   * has it, and returns that engine's profile, [simulator] or its [of]. The other forgets where it
+   * came from: which of them runs the app is decided by the last handoff.
+   */
+  fun handedOver(simulator: DesktopProfile, zip: ByteArray?): DesktopProfile {
+    val apksim = of(simulator)
+    val isApksims = zip != null && AppDataArchive.layoutOf(zip) == AppDataArchive.Layout.APKSIM
+    val (to, other) = if (isApksims) apksim to simulator else simulator to apksim
+    zip?.let(to::restoreFrom)
+    other.originFile.delete()
+    other.resumeFile.delete()
+    return to
   }
 
   private fun hasKeys(file: File): Boolean =

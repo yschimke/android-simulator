@@ -2,6 +2,7 @@ package ee.schimke.composeai.cli.simulator.aglose
 
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.cli.simulator.desktop.FrameReader
+import ee.schimke.composeai.simulator.launch.AppDataArchive
 import ee.schimke.composeai.simulator.launch.AppSimulatorAglose
 import ee.schimke.composeai.simulator.scenario.ScenarioPhoneSteps
 import java.awt.Color
@@ -271,6 +272,57 @@ val AgloseBridgeTest by testSuite {
         assertEquals(2, apps.size)
         assertTrue(!apps.last().second, "its data is kept")
         assertTrue("--no-activity" in started.last(), "${started.last()}")
+      }
+
+      test("a saved screen comes back in a new process, or in the one just started") {
+        bridge.start(fresh = false)
+        val app = apps.single().first
+        val given = mutableListOf<String>()
+        fun hears(app: AgloseBridgeFakeApp) {
+          app.onCommand = {
+            if (it.startsWith("app-control restore /"))
+              given += File(it.substringAfter("restore ")).readText()
+            null
+          }
+        }
+        hears(app)
+        app.answers["stack"] = "app.Detail=resumed"
+        app.sent.clear()
+        val request =
+          """{"cmd":"startActivity","intent":{"component":"app/app.Detail"},"forceStop":true,"savedState":"c3Rh"}"""
+        assertEquals("""{"restored":"app.Detail"}""", result(request))
+        assertEquals(listOf("c3Rh"), given)
+        assertEquals(1, apps.size, "nothing to stop first")
+        assertEquals(listOf("process-death", "app-control restore none"), app.sent.takeLast(2))
+        // Behind another activity, it takes a process that has nothing else open.
+        app.answers["stack"] = "app.Main=resumed; app.Detail=stopped"
+        result(request)
+        assertEquals(2, apps.size)
+        assertTrue("process-death" in apps.last().first.sent)
+      }
+
+      test("exported data is an archive without the app's caches") {
+        bridge.start(fresh = false)
+        apps.single().first.onCommand = {
+          if (!it.startsWith("data save ")) null
+          else {
+            val to = File(it.substringAfter("data save "))
+            for (name in listOf("files/a", "cache/b", "code_cache/c")) {
+              File(to, "data/$name").apply { parentFile.mkdirs() }.writeText(name)
+            }
+            File(to, AppDataArchive.APKSIM_ABOUT).writeText("{}")
+            """{"files":3}"""
+          }
+        }
+        val exported = fields("""{"cmd":"exportData"}""")
+        val zip = Base64.getDecoder().decode(exported.getValue("zip").jsonPrimitive.content)
+        assertEquals("${zip.size}", exported["bytes"].toString())
+        val out = File(tmp.root, "exported")
+        AppDataArchive.unzip(zip, out)
+        val files = out.walk().filter { it.isFile }.map { it.relativeTo(out).path }.toSet()
+        assertTrue("data/files/a" in files, "$files")
+        assertTrue(files.none { "cache" in it }, "$files")
+        assertEquals(AppDataArchive.Layout.APKSIM, AppDataArchive.layoutOf(zip))
       }
 
       test("a service is stopped by its component or action") {
@@ -2647,6 +2699,7 @@ private class AgloseBridgeFakeApp(override val pid: Long) : AgloseApp {
     }
     return when {
       line == "ping" -> "pong"
+      line.startsWith("app-control restore ") -> "{}"
       line.startsWith("ui find enabled=true") ->
         """{"count":5,"nodes":[
             {"id":"v1","bounds":[0,0,822,1782],"role":"FrameLayout","clickable":false,"enabled":true},

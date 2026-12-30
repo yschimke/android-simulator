@@ -113,11 +113,13 @@ public object AppSimulatorAglose {
     host: AppSimulatorHost,
     onEvent: (AppSimulatorDevice, JsonObject) -> Unit = { _, _ -> },
   ): AppSimulatorSession {
-    val apps = AppSimulatorBridge.apps(launch, devices, ID, pairs = true)
+    val apps = AppSimulatorBridge.apps(launch, devices, ID, pairs = true, restores = true)
     unavailableReason(host)?.let { throw IllegalStateException(it) }
     val apksim = checkNotNull(host.agloseApksim).absoluteFile
     return AppSimulatorBridge.start(launch, host, apps, onEvent) { place, setup ->
       val device = place.app.device
+      val data = launch.restoreData[device]?.absoluteFile
+      data?.let { AppDataArchive.forApksim(it, place.app.packageName) }
       AppSimulatorBridge.Plan(
         command =
           command(
@@ -136,12 +138,13 @@ public object AppSimulatorAglose {
                   device == AppSimulatorDevice.PHONE && hasHomeScreen(launcher(apksim))),
             proxySocket = place.proxySocket,
             peer = place.shared?.let { peer(device, it) },
+            data = data,
             state =
               launch.state?.let { state ->
                 File(place.home, "state.json").apply { writeText(state.toString()) }
               },
           ),
-        reads = setOf(apksim),
+        reads = setOfNotNull(apksim, data),
       )
     }
   }
@@ -171,6 +174,7 @@ public object AppSimulatorAglose {
     proxySocket: String?,
     state: File? = null,
     peer: String? = null,
+    data: File? = null,
   ): List<String> = buildList {
     add("/usr/bin/env")
     // AgloseBridge.LAUNCHER_ENV, in the CLI's module.
@@ -183,6 +187,7 @@ public object AppSimulatorAglose {
     if (systemUi) add("--launcher")
     state?.let { addAll(listOf("--state", it.path)) }
     peer?.let { addAll(listOf("--peer", it)) }
+    data?.let { addAll(listOf("--from-snapshot", it.path)) }
     addAll(listOf("--form-factor", device.formFactor))
     // Its other kinds of network (a VPN, a captive portal) apksim does not start on: Wi-Fi there.
     network?.let { addAll(listOf("--network", if (it in NETWORKS) it else "wifi")) }

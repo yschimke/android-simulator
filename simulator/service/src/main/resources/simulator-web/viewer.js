@@ -238,12 +238,13 @@
     $('sim-keep').checked = chosen == null ? !!keptApp : chosen === '1';
     keepShown();
   }
+  const backendKeeps = () => { const b = chosenBackend(); return !b || !!b.restores; };
   function keepShown() {
-    $('sim-keep-wrap').hidden = !!session || !keepOffered || !!chosenBackend();
+    $('sim-keep-wrap').hidden = !!session || !keepOffered || !backendKeeps();
     $('sim-forget').hidden = !keptApp;
     if (keptApp) $('sim-forget').title = 'Delete the app data kept on ' + new Date(keptApp.savedAtEpochMillis).toLocaleString();
   }
-  const keepAsked = () => keepOffered && !chosenBackend() && $('sim-keep').checked;
+  const keepAsked = () => keepOffered && backendKeeps() && $('sim-keep').checked;
   $('sim-keep').onchange = () => { try { localStorage.setItem(KEEP_KEY, $('sim-keep').checked ? '1' : '0'); } catch (_) {} };
   $('sim-forget').onclick = async () => {
     const r = await fetch(cfg.api + '/kept/' + encodeURIComponent(cfg.appId), { method: 'DELETE', headers: headers(), credentials: 'same-origin' }).catch(() => null);

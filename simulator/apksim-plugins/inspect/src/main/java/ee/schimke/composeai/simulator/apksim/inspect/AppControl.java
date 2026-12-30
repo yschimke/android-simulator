@@ -15,6 +15,8 @@ import android.util.Base64;
 import android.util.SparseArray;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collection;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -27,12 +29,17 @@ import org.json.JSONObject;
 final class AppControl {
   static final String COMMAND = "app-control";
   private static final String USAGE =
-      "usage: app-control finish | state | components | stop-service COMPONENT|ACTION | screen [on|off]";
+      "usage: app-control finish | state | restore FILE|none | components | stop-service COMPONENT|ACTION | screen [on|off]";
   private static final int MAX_JSON_DEPTH = 32;
   private static final int MAX_TEXT = 200;
 
   /** The activity that was in front last; it stays so behind the home screen. */
   private static WeakReference<Activity> front = new WeakReference<>(null);
+
+  /** The state the front activity is to be made again with, by {@code restore}; null for none. */
+  private static Bundle restoring;
+
+  private static String restoringOf;
 
   private AppControl() {}
 
@@ -62,6 +69,7 @@ final class AppControl {
           return USAGE;
       }
     }
+    if (a.length == 3 && a[1].equals("restore")) return restore(app, Leaks.plain(a[2])).toString();
     if (a.length == 3 && a[1].equals("stop-service")) return stopService(app, Leaks.plain(a[2])).toString();
     if (a.length == 3 && a[1].equals("screen") && (a[2].equals("on") || a[2].equals("off"))) {
       turnScreen(app, a[2].equals("on"));
@@ -94,6 +102,31 @@ final class AppControl {
       Bundle read = parcel.readBundle(app.getClassLoader());
       return new JSONObject().put("activity", a.getClass().getName()).put("bytes", bytes.length)
           .put("savedState", Base64.encodeToString(bytes, Base64.NO_WRAP)).put("bundle", json(read, 0));
+    } finally {
+      parcel.recycle();
+    }
+  }
+
+  /**
+   * The state in {@code file}, as {@code state} gave it in base64, for the front activity's next instance: apksim's
+   * {@code process-death}, right after this, makes every activity again from a state of its own, and that one is given
+   * this instead. {@code none} takes it back.
+   */
+  private static JSONObject restore(Application app, String file) throws Exception {
+    restoring = null;
+    if (file.equals("none")) return new JSONObject().put("restoring", JSONObject.NULL);
+    byte[] bytes = Base64.decode(Files.readAllBytes(Path.of(file)), Base64.DEFAULT);
+    Parcel parcel = Parcel.obtain();
+    try {
+      parcel.unmarshall(bytes, 0, bytes.length);
+      parcel.setDataPosition(0);
+      Bundle state = parcel.readBundle(app.getClassLoader());
+      if (state == null) throw new IllegalArgumentException("not an activity's state: " + file);
+      // Read now, so that what cannot be is this command's failure and not the activity's.
+      state.keySet();
+      restoringOf = top().getClass().getName();
+      restoring = state;
+      return new JSONObject().put("restoring", restoringOf);
     } finally {
       parcel.recycle();
     }
@@ -178,6 +211,17 @@ final class AppControl {
 
   private static final class Front implements Application.ActivityLifecycleCallbacks {
     static Activity started;
+
+    /** Before the activity's own {@code onCreate}; what it is later restored from is the same bundle. */
+    @Override
+    public void onActivityPreCreated(Activity a, Bundle state) {
+      Bundle given = restoring;
+      if (given == null || state == null || !a.getClass().getName().equals(restoringOf)) return;
+      restoring = null;
+      state.clear();
+      state.setClassLoader(a.getClassLoader());
+      state.putAll(given);
+    }
 
     @Override
     public void onActivityCreated(Activity a, Bundle state) {}

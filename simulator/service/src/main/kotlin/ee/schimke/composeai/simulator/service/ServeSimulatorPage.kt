@@ -75,6 +75,7 @@ internal fun simulatorViewerBody(
               put("summary", it.summary)
               put("devices", JsonArray(it.devices.map(::JsonPrimitive)))
               put("pairs", it.pairs)
+              put("restores", it.restores)
             }
           },
       ),

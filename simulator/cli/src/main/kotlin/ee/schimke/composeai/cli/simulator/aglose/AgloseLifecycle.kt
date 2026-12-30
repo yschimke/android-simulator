@@ -1,6 +1,7 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
 import ee.schimke.composeai.cli.simulator.ApksimBridge
+import java.nio.file.Files
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -63,6 +64,28 @@ internal class AgloseLifecycle(
       return ask("$CONTROL state")
     } finally {
       act("resume")
+    }
+  }
+
+  /** Whether [activity], a class name, is all the app has open. */
+  fun isAlone(activity: String): Boolean = stack() == listOf(activity)
+
+  /**
+   * Makes the activity in front again from [state], as [savedState] gave it, here or in another
+   * session: what the system does for an app it has ended meanwhile.
+   */
+  fun restore(state: String) {
+    val file = Files.createTempFile("saved-state", null)
+    try {
+      Files.writeString(file, state)
+      ask("$CONTROL restore ${word(file.toString())}")
+      try {
+        act("process-death")
+      } finally {
+        act("$CONTROL restore none")
+      }
+    } finally {
+      Files.deleteIfExists(file)
     }
   }
 

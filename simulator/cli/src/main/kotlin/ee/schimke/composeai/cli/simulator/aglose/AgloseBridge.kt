@@ -470,11 +470,7 @@ internal class AgloseBridge(
       "restart" -> restart(request.boolean("keepData") ?: (request.boolean("clearData") != true))
       "clearData" -> restart(keepData = false)
       "device" -> device.handle(cmd, request).also { size = null }
-      "startActivity" -> {
-        // The app's process ends, as with `am start -S`, and comes back for this activity alone.
-        if (request.boolean("forceStop") == true) restart(keepData = true, activity = false)
-        am(listOf("start", "-W"), request)
-      }
+      "startActivity" -> startActivity(request)
       "startService" -> am(listOf("start-service"), request)
       "broadcast" -> am(listOf("broadcast"), request)
       "logcat" -> log.handle(request)
@@ -516,6 +512,7 @@ internal class AgloseBridge(
       in AgloseLeaks.FIELDS -> read(others.current(request)).leaks.handle(request)
       STRICT_MODE -> strictMode(request)
       "snapshotData" -> snapshots.saveTo(request)
+      "exportData" -> snapshots.export()
       in AgloseSnapshots.FIELDS -> snapshots.handle(request)
       in AgloseBackup.FIELDS -> backup.handle(cmd, request)
       "reload" -> replacing().reload(request) { keep, why -> restart(keep, reason = why) }
@@ -921,6 +918,20 @@ internal class AgloseBridge(
 
   private fun act(line: String): JsonObject = buildJsonObject { put("answer", app.command(line)) }
 
+  private fun startActivity(request: JsonObject): JsonObject {
+    val state = request.string("savedState")?.takeIf { it.isNotEmpty() }
+    // A session that has just started again has nothing yet that a new process would clear away.
+    val only = (request["intent"] as? JsonObject)?.takeIf { it.keys == setOf("component") }
+    val component = only?.string("component")?.substringAfter('/')
+    if (state != null && component != null && lifecycle.isAlone(component)) {
+      lifecycle.restore(state)
+      return buildJsonObject { put("restored", component) }
+    }
+    // The app's process ends, as with `am start -S`, and comes back for this activity alone.
+    if (request.boolean("forceStop") == true) restart(keepData = true, activity = false)
+    return am(listOf("start", "-W"), request).also { state?.let(lifecycle::restore) }
+  }
+
   private fun am(op: List<String>, request: JsonObject): JsonObject {
     val args = ApksimBridge.intentArgs(request) { app.info().packageName }
     return buildJsonObject { put("am", app.shell(listOf("am") + op + args)) }
@@ -988,7 +999,7 @@ internal class AgloseBridge(
         "wait" to setOf("until", "ms", "settleMs", "quietMs"),
         "restart" to setOf("keepData", "clearData"),
         "clearData" to emptySet(),
-        "startActivity" to ApksimBridge.INTENT_FIELDS + "forceStop",
+        "startActivity" to ApksimBridge.INTENT_FIELDS + setOf("forceStop", "savedState"),
         "startService" to ApksimBridge.INTENT_FIELDS,
         "broadcast" to ApksimBridge.INTENT_FIELDS,
         "logcat" to AgloseLog.FIELDS,

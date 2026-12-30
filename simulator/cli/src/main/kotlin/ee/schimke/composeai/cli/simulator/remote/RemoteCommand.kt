@@ -1,6 +1,10 @@
 package ee.schimke.composeai.cli.simulator.remote
 
+import ee.schimke.composeai.cli.simulator.aglose.AgloseDesktopData
+import ee.schimke.composeai.cli.simulator.aglose.AgloseLaunch
+import ee.schimke.composeai.cli.simulator.flagValue
 import ee.schimke.composeai.io.composeAiCacheDir
+import ee.schimke.composeai.simulator.launch.AppDataArchive
 import java.awt.Desktop
 import java.awt.GraphicsEnvironment
 import java.io.File
@@ -537,6 +541,7 @@ internal class RemoteCommand(
             )
           }
     }
+    var backend = emptyList<String>()
     for (d in devices) {
       val device = d.string("device")!!
       val apk = apks.getValue(device)
@@ -547,8 +552,19 @@ internal class RemoteCommand(
       // The profile the launch below uses: --profile <dir> when given, else the app's default.
       if ("--no-profile" in rest)
         fail("resuming here keeps the app's data in a profile; drop --no-profile")
-      val profile = desktopProfile(pkg, rest)
-      d.string("data")?.let { profile.restoreFrom(Base64.getDecoder().decode(it)) }
+      val data = d.string("data")?.let { Base64.getDecoder().decode(it) }
+      val isApksims = data != null && AppDataArchive.layoutOf(data) == AppDataArchive.Layout.APKSIM
+      if (isApksims) {
+        // Only apksim reads its data, and no other engine may start without it unasked.
+        if (device != "phone")
+          fail("the $device ran on apksim, whose windows here are phones only; stream it instead")
+        if (rest.flagValue("--backend").let { it != null && it != AgloseLaunch.BACKEND })
+          fail("the app ran on apksim there, and only that reads its data; drop --backend")
+        if (rest.flagValue("--backend") == null) {
+          backend = listOf("--backend", AgloseLaunch.BACKEND)
+        }
+      }
+      val profile = AgloseDesktopData.handedOver(desktopProfile(pkg, rest), data)
       profile.dir.mkdirs()
       profile.resumeFile.writeText(
         kotlinx.serialization.json
@@ -572,6 +588,7 @@ internal class RemoteCommand(
     launchLocal(
       listOf(apk.file.path) +
         parse(rest, passThrough = true).passThrough.filter { it != "--desktop" } +
+        backend +
         "--desktop",
     )
   }

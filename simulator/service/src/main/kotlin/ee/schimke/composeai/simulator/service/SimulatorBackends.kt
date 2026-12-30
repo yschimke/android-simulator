@@ -25,6 +25,11 @@ data class SimulatorBackendV1(
   val sdk: Int,
   /** Whether a session of it can also be a phone and a watch, paired. */
   val pairs: Boolean = false,
+  /**
+   * Whether a session of it hands out its app's data and screen, and starts from such: what kept
+   * data, a session that sleeps and a handoff need. The others start afresh.
+   */
+  val restores: Boolean = false,
   /** Why it cannot run here now, in a few words; null when it can. */
   val unavailable: String? = null,
 )

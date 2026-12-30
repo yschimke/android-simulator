@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.service
 
 import com.android.apksig.ApkVerifier
+import ee.schimke.composeai.simulator.launch.AppDataArchive
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -131,6 +132,21 @@ class SimulatorKeptData(
       write(dir, index.copy(usedAtMillis = clock()))
       Opened.Data(zips, index.savedAtMillis)
     }
+  }
+
+  /** What engine's data [account] has kept of [appId] for each of [devices]; none for none. */
+  fun layouts(
+    account: String,
+    appId: String,
+    devices: Collection<SimulatorDevice>,
+  ): Set<AppDataArchive.Layout> {
+    val dir = dir(account, appId)
+    val zips =
+      synchronized(lock) {
+        val index = read(dir)?.takeUnless(::expired) ?: return emptySet()
+        devices.mapNotNull { index.devices[it.id] }.map { File(dir, it.file).readBytes() }
+      }
+    return zips.mapTo(mutableSetOf(), AppDataArchive::layoutOf)
   }
 
   /**

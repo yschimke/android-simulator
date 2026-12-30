@@ -3,6 +3,7 @@ package ee.schimke.composeai.cli.simulator.aglose
 import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.desktop.DesktopProfile
+import ee.schimke.composeai.simulator.launch.AppDataArchive
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.assertContains
@@ -190,6 +191,31 @@ val AgloseDesktopTest by testSuite {
         keys.writeText("{}")
         assertNotNull(AgloseDesktopData.adopt(from, to, "a.b"))
         assertTrue(to.hasSnapshot())
+      }
+
+      test("data handed over goes to the engine that reads it") {
+        val simulators = profile("handed")
+        val apksims = AgloseDesktopData.of(simulators)
+        fun archive(vararg names: String): ByteArray {
+          val dir = tmp.newFolder()
+          names.forEach { File(dir, it).apply { parentFile.mkdirs() }.writeText("{}") }
+          return AppDataArchive.zip(dir)
+        }
+        simulators.dir.mkdirs()
+        simulators.originFile.writeText("{}")
+
+        val theirs = archive(AppDataArchive.APKSIM_ABOUT, "data/shared_prefs/a.xml")
+        assertEquals(apksims.dir, AgloseDesktopData.handedOver(simulators, theirs).dir)
+        assertTrue(File(apksims.snapshot, "data/shared_prefs/a.xml").isFile)
+        assertFalse(simulators.hasSnapshot())
+        assertFalse(simulators.originFile.exists())
+
+        apksims.originFile.writeText("{}")
+        val ours = archive("data/shared_prefs/b.xml")
+        assertEquals(simulators.dir, AgloseDesktopData.handedOver(simulators, ours).dir)
+        assertTrue(File(simulators.snapshot, "data/shared_prefs/b.xml").isFile)
+        assertFalse(File(apksims.snapshot, "data/shared_prefs/b.xml").exists())
+        assertFalse(apksims.originFile.exists())
       }
 
       test("nothing is said when there is nothing to copy") {

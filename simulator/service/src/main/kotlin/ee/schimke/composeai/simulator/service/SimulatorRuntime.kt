@@ -474,6 +474,7 @@ class LauncherSimulatorRuntime(
             devices = AppSimulatorAglose.devices.map { it.serverDevice().id },
             sdk = AppSimulatorAglose.SDK,
             pairs = true,
+            restores = true,
             unavailable = unavailable(AppSimulatorAglose::unavailableReason),
           ),
         )
@@ -544,27 +545,11 @@ class LauncherSimulatorRuntime(
       AppSimulatorLauncher.prepare(apk, host)
     }
     onLog("serve: simulator ${launch.sessionId}: starting ${launch.mode.id}")
-    // Handed-over app data, unpacked where the jail may read it; gone when the session ends.
-    val restoreDir = File(stateDir, "restore/${launch.sessionId}")
-    // A failed unpack or launch leaves nothing behind: repeated bad resumes must not fill the disk.
-    val cleanUp = { if (launch.restoreData.isNotEmpty()) SandboxFiles.deleteTree(restoreDir) }
-    val restored =
-      try {
-        launch.restoreData.mapValues { (device, zip) ->
-          File(restoreDir, device.id).also {
-            SandboxFiles.deleteTree(it)
-            AppDataArchive.unzip(zip, it)
-          }
-        }
-      } catch (e: Throwable) {
-        cleanUp()
-        throw e
-      }
-    // The build is ready: what follows is the simulator's own JVM starting.
-    for (device in launch.apks.keys - launch.deferred) onEvent(device, LAUNCHED_EVENT)
-    val launchProperties = launchProperties(launch) + proxy
-    val session =
-      try {
+    return restoring(launch) { restored, restoreDir ->
+      // The build is ready: what follows is the simulator's own JVM starting.
+      for (device in launch.apks.keys - launch.deferred) onEvent(device, LAUNCHED_EVENT)
+      val launchProperties = launchProperties(launch) + proxy
+      val session =
         AppSimulatorLauncher.start(
           AppSimulatorLaunch(
             apks = apks,
@@ -576,7 +561,7 @@ class LauncherSimulatorRuntime(
             dwfRuntime = dwfRuntime,
             setups = launcherSetups(launch),
             deferred = launch.deferred.map { it.launcherDevice() }.toSet(),
-            restoreData = restored.mapKeys { (device, _) -> device.launcherDevice() },
+            restoreData = restored,
           ),
           host,
           pool = runCatching { pool(homeDir) }.getOrNull(),
@@ -584,11 +569,34 @@ class LauncherSimulatorRuntime(
           runCatching { onEvent(device.serverDevice(), event) }
             .onFailure { onLog("serve: simulator event: $it") }
         }
-      } catch (e: Throwable) {
-        cleanUp()
-        throw e
-      }
-    return LauncherProcess(session, restoreDir.takeIf { restored.isNotEmpty() }, approvals)
+      LauncherProcess(session, restoreDir, approvals)
+    }
+  }
+
+  /**
+   * [start] with the app data [launch] restores, unpacked where the jail may read it, and the
+   * directory of it all, to be deleted with the session; null when there is none. A failed unpack
+   * or launch leaves nothing behind: repeated bad resumes must not fill the disk.
+   */
+  private fun restoring(
+    launch: SimulatorLaunch,
+    start: (Map<AppSimulatorDevice, File>, File?) -> SimulatorProcess,
+  ): SimulatorProcess {
+    if (launch.restoreData.isEmpty()) return start(emptyMap(), null)
+    val dir = File(stateDir, "restore/${launch.sessionId}")
+    try {
+      val restored =
+        launch.restoreData.entries.associate { (device, zip) ->
+          val into = File(dir, device.id)
+          SandboxFiles.deleteTree(into)
+          AppDataArchive.unzip(zip, into)
+          device.launcherDevice() to into
+        }
+      return start(restored, dir)
+    } catch (e: Throwable) {
+      SandboxFiles.deleteTree(dir)
+      throw e
+    }
   }
 
   /**
@@ -637,22 +645,25 @@ class LauncherSimulatorRuntime(
       }
     onLog("serve: simulator ${launch.sessionId}: starting ${launch.mode.id} on ${launch.backend}")
     (launch.apks.keys - launch.deferred).forEach { onEvent(it, LAUNCHED_EVENT) }
-    val session =
-      start(
-        AppSimulatorLaunch(
-          apks = apks,
-          setups = launcherSetups(launch),
-          network = launch.network,
-          launcher = launch.launcher,
-          state = launch.launchState,
-          deferred = launch.deferred.map { it.launcherDevice() }.toSet(),
-        ),
-        host,
-      ) { device, event ->
-        runCatching { onEvent(device.serverDevice(), event) }
-          .onFailure { onLog("serve: simulator event: $it") }
-      }
-    return LauncherProcess(session, approvals = approvals)
+    return restoring(launch) { restored, restoreDir ->
+      val session =
+        start(
+          AppSimulatorLaunch(
+            apks = apks,
+            setups = launcherSetups(launch),
+            network = launch.network,
+            launcher = launch.launcher,
+            state = launch.launchState,
+            deferred = launch.deferred.map { it.launcherDevice() }.toSet(),
+            restoreData = restored,
+          ),
+          host,
+        ) { device, event ->
+          runCatching { onEvent(device.serverDevice(), event) }
+            .onFailure { onLog("serve: simulator event: $it") }
+        }
+      LauncherProcess(session, restoreDir, approvals)
+    }
   }
 
   private fun launchProperties(launch: SimulatorLaunch): Map<String, String> =
