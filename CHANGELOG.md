@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.35.0](https://github.com/yschimke/android-simulator/compare/v1.34.0...v1.35.0) (2026-12-30)
+
+
+### Features
+
+* **service:** show apksim's WebView pages with WebKitGTK in the images and packages ([#902](https://github.com/yschimke/android-simulator/issues/902)) ([f500aec](https://github.com/yschimke/android-simulator/commit/f500aec76315d74ed88f3ad4a089f270d6a03ee3))
+* **simulator:** Bluetooth headphones and serial devices on apksim, with our build 2026.12.29.1 ([#907](https://github.com/yschimke/android-simulator/issues/907)) ([b9d145e](https://github.com/yschimke/android-simulator/commit/b9d145e3d0be41d20d42fd1f45efb3bdce49ebd5))
+* **simulator:** the on-device model and App Functions on apksim, and its fixtures in the service ([#905](https://github.com/yschimke/android-simulator/issues/905)) ([6b5fa36](https://github.com/yschimke/android-simulator/commit/6b5fa36504f32f01a004307e88c349e7bc511b4a))
+
 ## [1.34.0](https://github.com/yschimke/android-simulator/compare/v1.33.0...v1.34.0) (2026-12-28)
 
 
