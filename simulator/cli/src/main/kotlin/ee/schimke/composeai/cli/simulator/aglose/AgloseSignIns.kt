@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.util.Base64
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -73,7 +74,18 @@ internal class AgloseSignIns(
    */
   private fun madeUp(app: AgloseApp): Boolean =
     SIGNED_IN.find(answer(app, "google"))?.groupValues?.get(1).let { it != null && it != "none" } ||
-      answer(app, AgloseFirebase.PLUGIN).let { "\"users\":[{" in it }
+      onEmulator(answer(app, AgloseFirebase.PLUGIN))
+
+  /**
+   * Whether the plugin says that the app's current user is the emulator's. Its accounts outlive a
+   * sign-out, so they count only where R8 renamed what says who the user is.
+   */
+  private fun onEmulator(answer: String): Boolean {
+    if (answer.isEmpty()) return false
+    val said = Json.parseToJsonElement(answer).jsonObject
+    if (said.string("wiring") != "wired") return false
+    return said["signedIn"]?.let { it != JsonNull } ?: said.getValue("users").jsonArray.isNotEmpty()
+  }
 
   private fun answer(app: AgloseApp, command: String) =
     try {

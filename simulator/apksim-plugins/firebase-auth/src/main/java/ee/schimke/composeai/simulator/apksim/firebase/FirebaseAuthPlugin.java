@@ -101,8 +101,19 @@ public final class FirebaseAuthPlugin implements ApksimPlugin {
         .put("wiring", wiring == null ? "off" : wiring)
         .put("projectId", projectId())
         .put("users", users(emulator.save()));
-    if (wired) answer.put("at", address());
+    if (wired) answer.put("at", address()).put("signedIn", signedIn());
     return answer.toString();
+  }
+
+  /** The uid of the app's current user, NULL when it has none, or null when R8 renamed what says so: then nothing is said. */
+  private Object signedIn() {
+    try {
+      Class<?> type = Class.forName("com.google.firebase.auth.FirebaseAuth", true, app.getClassLoader());
+      Object uid = type.getMethod("getUid").invoke(type.getMethod("getInstance").invoke(null));
+      return uid == null ? JSONObject.NULL : uid;
+    } catch (ReflectiveOperationException e) {
+      return null;
+    }
   }
 
   private void choose(boolean on) {

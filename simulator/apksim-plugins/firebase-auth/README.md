@@ -13,7 +13,7 @@ refuses the made-up Google account of the [Play services plugin](../play-service
 - **Off:** `--plugin-opt firebase-auth.on=false` leaves the app on the real Firebase; the bridge passes it for `--firebase-live`
   and `--firebase-emulator auth=none`.
 - **`firebase-auth`** says in JSON whether it is on, how the app was pointed at it (`wiring`), the project, the accounts
-  (without passwords) and its address. `firebase-auth on` points the app at it now. `firebase-auth off` refuses new
+  (without passwords), its address and the uid of the app's current user (`signedIn`: null for none). `firebase-auth on` points the app at it now. `firebase-auth off` refuses new
   sign-ins: Firebase's SDK has no way back to the real one.
 - **What is kept**, in the app's data (`apksim.firebase-auth.json`): the accounts, with salted hashes of passwords, and what
   `on` or `off` chose. An app still signed in after a restart finds its account; `--fresh` clears both.

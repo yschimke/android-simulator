@@ -1547,7 +1547,7 @@ val AgloseBridgeTest by testSuite {
             .filter { "a.example" in it }
         val asks = """["authorization","REDACTED"]"""
         app.answers["google"] = "accounts=[a@b] choose=first signed-in=none"
-        app.answers["firebase-auth"] = """{"on":true,"users":[]}"""
+        app.answers["firebase-auth"] = """{"on":true,"wiring":"wired","users":[]}"""
         exchange(1, 401, asks)
         app.answers["google"] = "accounts=[a@b] choose=first signed-in=a@b"
         exchange(2, 200, asks)
@@ -1558,8 +1558,16 @@ val AgloseBridgeTest by testSuite {
         assertContains(said().single(), "POST https://a.example/q answered 401 while the app is")
         assertContains(said().single(), "here. It said: no kid")
         app.answers["google"] = "accounts=[] choose=first signed-in=none"
-        app.answers["firebase-auth"] = """{"on":true,"users":[{"email":"a@b"}]}"""
+        // Signed out, and on the real Firebase: the emulator still has the account.
+        val users = """"users":[{"email":"a@b"}]"""
+        app.answers["firebase-auth"] = """{"wiring":"wired",$users,"signedIn":null}"""
         exchange(6, 403, asks)
+        app.answers["firebase-auth"] = """{"wiring":"off",$users}"""
+        exchange(7, 403, asks)
+        assertEquals(1, said().size)
+        app.answers["firebase-auth"] = """{"wiring":"wired",$users,"signedIn":"u1"}"""
+        exchange(8, 403, asks)
+        assertEquals(2, said().size)
         assertContains(said().last(), "answered 403")
         assertContains(googleResult("""{"cmd":"errors"}""").toString(), "SimulatorSignIn")
         googleResult("""{"cmd":"restart"}""")
