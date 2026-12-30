@@ -278,18 +278,17 @@ upload never supplies it. Without one, a face runs as it is.
 A session can run on another engine than this simulator. The app's page then has a menu for it, a
 session's start takes `"backend": "<id>"`, and `/status.json` lists each under `backends` with why it
 is unavailable, if it is. The session's lane names the `commands` that the backend answers, its
-`limits` and what is `missing`; the page hides the rest. Such a session is one app on one device. It
-cannot be embedded or paired, takes no API level, skips fixture steps that the backend has no command
+`limits` and what is `missing`; the page hides the rest. Such a session is one app on one device,
+or on `aglose` a phone and a watch, paired. It cannot be embedded, takes no API level, skips fixture steps that the backend has no command
 for, and ends where another would hibernate.
 
 **The default.** A start that names no `backend` runs on this simulator, unless the app's config names
 another (`"backend": "aglose"`, in a project's config too) or, for the apps that name none,
 `SIM_DEFAULT_BACKEND` does. Such a session still runs on this simulator where the default cannot run
-it, or would leave out something the app was set up with: an embed, a phone and watch pair, a device
-started later, a handoff, an adb device, kept app data, another API level, a device it cannot be, a
+it, or would leave out something the app was set up with: an embed, a handoff, an adb device, kept app data, another API level, a device it cannot be, a
 `fixture` with a command or an argument that apksim lacks (`bluetooth` with a BLE peripheral), `responders` other than
 those that answer serial Bluetooth sockets (`rfcomm` events) with such commands, `httpProxy` or
-`proxyCaPem`, a face without code, an app with no activity to start, or a backend that is unavailable.
+`proxyCaPem`, a face without code, an app (either one of a pair) with no activity to start, or a backend that is unavailable.
 `sim-web` logs which and why, and the start's answer names the `backend` that runs. `"backend":
 "simulator"` asks for this simulator, in a start or in an app's config. With a default set, the page has
 no menu for it unless `?backend=` is in the URL.
@@ -314,6 +313,10 @@ of apps; the others have neither, so an app that Back leaves opens again there. 
 [video](#the-session-protocol) as well: the same scroll of `samples/adaptive` as measured there sent 0.8 MB, 1.3 KB
 for a moving frame, where JPEG sent 12.5 MB, 108 KB each. Its wheel and trackpad scroll up and down
 only, and a pinch ends for both fingers when the first is lifted. A square watch does not start.
+
+A pair is two of them, each in its own jail, with apksim's own Wearable Data Layer between the two apps: data items,
+messages, capabilities, channels and "open on phone". They meet on a Unix socket in a directory that the two jails
+share, so a watch started later joins its phone. There are no `datalayer` events and no `dataLayer` command.
 
 The [self-hosting image](SELF_HOSTING.md#the-web-service) has one and offers it. The guest image of
 each release (`sim-guest-<version>.qcow2`) has one at `/opt/apksim`, which its deployment offers by

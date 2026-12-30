@@ -19,10 +19,12 @@ data class SimulatorBackendV1(
   val label: String,
   /** One line for whoever chooses it: what it is, and what it lacks. */
   val summary: String,
-  /** The devices it can be ([SimulatorDevice.id]), one a session. */
+  /** The devices it can be ([SimulatorDevice.id]), one a session but for [pairs]. */
   val devices: List<String>,
   /** The one API level it runs. */
   val sdk: Int,
+  /** Whether a session of it can also be a phone and a watch, paired. */
+  val pairs: Boolean = false,
   /** Why it cannot run here now, in a few words; null when it can. */
   val unavailable: String? = null,
 )

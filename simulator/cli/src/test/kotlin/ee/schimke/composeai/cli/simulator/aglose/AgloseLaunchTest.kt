@@ -26,6 +26,14 @@ val AgloseLaunchTest by testSuite {
         assertIs<AgloseLaunch.Refused>(of(*args, "--sdk", "36"))
       }
 
+      test("a pair's socket is for apksim's own Data Layer") {
+        val args = arrayOf("a.apk", "--control", "stdio", "--peer")
+        val made = assertIs<AgloseLaunch.Aglose>(of(*args, "listen:/s/dl", "--backend", "aglose"))
+        assertContains(made.bridgeArgs.windowed(2), listOf("--peer", "listen:/s/dl"))
+        assertIs<AgloseLaunch.Refused>(of(*args, "/s/dl", "--backend", "aglose"))
+        assertIs<AgloseLaunch.Refused>(of(*args, "listen:/s/dl", "--backend", "robolectric"))
+      }
+
       test("a project's APK is built when none is given, and the bridge gets the project") {
         val apk = File("built.apk")
         val project = arrayOf("--project", "dir", "--module=wear", "--gradle-arg", "--offline")

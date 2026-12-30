@@ -538,7 +538,7 @@ class SimulatorSessions(
     backend: String? = null,
   ): Long =
     estimates[estimateKey(appId, mode, adb, backend)]?.toLong()
-      ?: BACKEND_ESTIMATE_MB.takeIf { backend != null }
+      ?: (BACKEND_ESTIMATE_MB * mode.devices.size).takeIf { backend != null }
       ?: (DEFAULT_ESTIMATE_MB.getValue(mode) + if (adb) ADB_ESTIMATE_MB else 0)
 
   /** An adb device is its simulator and `android-simulator` beside it, so it is learned apart. */
@@ -592,7 +592,8 @@ class SimulatorSessions(
 
   /**
    * Why a session on [backend] cannot be [mode] with [setups], or null when it can (always, with
-   * none): one device it can be, from the page, at its own API level, started at once and afresh.
+   * none): one device it can be, or a pair where it has those, from the page, at its own API level,
+   * started afresh.
    */
   private fun refusedBackend(
     backend: String?,
@@ -613,9 +614,9 @@ class SimulatorSessions(
     val sdk = setups.values.firstNotNullOfOrNull { it.sdk }
     return when {
       kind != Kind.PAGE -> invalid("an embedded session runs on the simulator only")
-      mode.devices.size != 1 || !afresh ->
-        invalid("a session on $backend is one device, started afresh")
-      mode.devices.single().id !in chosen.devices ->
+      !afresh -> invalid("a session on $backend starts afresh")
+      mode.devices.size != 1 && !chosen.pairs -> invalid("a session on $backend is one device")
+      mode.devices.any { it.id !in chosen.devices } ->
         invalid("$backend is one of ${chosen.devices}, not ${mode.id}")
       sdk != null && sdk != chosen.sdk -> invalid("$backend runs API level ${chosen.sdk} only")
       else -> null
@@ -773,7 +774,7 @@ class SimulatorSessions(
         return Started.Unavailable("simulator_adb_unavailable", it)
       }
     }
-    val afresh = !adb && deferred.isEmpty() && resume.isEmpty()
+    val afresh = !adb && resume.isEmpty()
     val engine =
       backendOf(backend, app.config.backend, appId, mode, kind, setups, afresh) { default ->
         when {
@@ -945,11 +946,11 @@ class SimulatorSessions(
       SimulatorRuntime.Availability.Ready -> Unit
     }
     val engine =
-      backendOf(backend, project.backend, appId, mode, Kind.PAGE, setups, deferred.isEmpty()) {
-        default ->
+      backendOf(backend, project.backend, appId, mode, Kind.PAGE, setups, afresh = true) { default
+        ->
         needsSimulator(default, fixture, responders, apks.values)
       }
-    refusedBackend(engine, mode, Kind.PAGE, setups, deferred.isEmpty())?.let {
+    refusedBackend(engine, mode, Kind.PAGE, setups, afresh = true)?.let {
       return it
     }
     val needMb = estimateMb(appId, mode, backend = engine)
@@ -1049,7 +1050,7 @@ class SimulatorSessions(
       lacks != null -> "its fixture sets $lacks"
       unanswered != null -> "its responders need $unanswered"
       apks.any(SimulatorAppRegistry::hasNoCode) -> "it is a watch face without code"
-      apks.all(SimulatorAppRegistry::hasNoScreen) -> "it has no activity to start"
+      apks.any(SimulatorAppRegistry::hasNoScreen) -> "it has no activity to start"
       else -> null
     }
   }
@@ -1942,6 +1943,9 @@ class SimulatorSessions(
       invalidDevices(session.mode, mapOf(device to it), emptySet())?.let { invalid ->
         return invalid.reason
       }
+      val refused =
+        refusedBackend(session.backend, session.mode, session.kind, mapOf(device to it), true)
+      if (refused is Started.Invalid) return refused.reason
     }
     if (!wake(session)) {
       return if (session.stage == SimulatorStage.QUEUED || session.stage.booting)
@@ -3005,8 +3009,9 @@ class SimulatorSessions(
     private const val ADB_ESTIMATE_MB = 400L
 
     /**
-     * What a session on another backend is charged before it is measured, MB: apksim's engine took
-     * about 270 for a small app, the CLI starting it 90 and the bridge to it about 100.
+     * What each device of a session on another backend is charged before it is measured, MB:
+     * apksim's engine took about 270 for a small app, the CLI starting it 90 and the bridge to it
+     * about 100.
      */
     private const val BACKEND_ESTIMATE_MB = 600L
 

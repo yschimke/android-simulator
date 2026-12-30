@@ -1066,6 +1066,12 @@ internal class AgloseBridge(
     const val PLUGIN_OPTION = "--plugin-opt"
     const val PLUGINS = "lib-apksim-plugins"
 
+    /**
+     * `listen:PATH` or `connect:PATH`: a Unix socket on which this app shares the Wearable Data
+     * Layer with one on another device, a phone listening and a watch connecting.
+     */
+    const val PEER = "--peer"
+
     /** Another app on the same device. */
     const val BESIDE = "--beside"
     const val LAUNCHER_ENV = "ANDROID_SIMULATOR_AGLOSE_APKSIM"
@@ -1144,6 +1150,10 @@ internal class AgloseBridge(
       // Silence until `microphone` gives it a sound. A television has none.
       val microphone =
         value(KIND) != "tv" && value("--device") != "tv" && AgloseMicrophone.takes(launcher)
+      val peer = value(PEER)
+      if (peer != null && !(playServices && takes(launcher, AgloseGoogle.WEARABLE))) {
+        fail("$PEER: this apksim build has no Wearable Data Layer")
+      }
       // Data slots of its own, so `--fresh` never clears what the person's own apksim runs keep.
       val options =
         listOf("--headless", "--no-autofill", "--data-slots", slots) +
@@ -1190,6 +1200,7 @@ internal class AgloseBridge(
           // A build from before the option runs them all in one, whatever is asked.
           (if (takes(launcher, PROCESSES)) listOf(PROCESSES, value(PROCESSES) ?: "declared")
           else emptyList()) +
+          (peer?.let { listOf("--jvm", "-Dapksim.experimental.wearablePeer=$it") } ?: emptyList()) +
           JailProxy.properties(JailProxy.start()).flatMap { listOf("--jvm", it) } +
           AgloseAudio.options(sound, soundIsNative) +
           (if (microphone) listOf(AgloseMicrophone.FLAG, AgloseMicrophone.LIVE) else emptyList()) +
@@ -1222,6 +1233,8 @@ internal class AgloseBridge(
       bridge =
         AgloseBridge(
           launch = { fresh, more, log ->
+            // One left by an app that was killed: apksim binds no socket that is there.
+            peer?.removePrefix("listen:")?.takeIf { it != peer }?.let { File(it).delete() }
             val flags = if (fresh) options + more + "--fresh" else options + more
             apps.start(launcher, reload.apk, flags, output, log, beside)
           },

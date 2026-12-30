@@ -249,6 +249,7 @@ val SimulatorSessionsTest by testSuite {
           sdk: Int? = null,
           backend: String? = null,
           keepAs: String? = null,
+          deferred: Set<SimulatorDevice> = emptySet(),
         ): String? {
           val setups =
             sdk?.let { mapOf(SimulatorDevice.PHONE to SimulatorDeviceSetup(sdk = it)) }.orEmpty()
@@ -260,6 +261,7 @@ val SimulatorSessionsTest by testSuite {
               Tier.VIEWER,
               "github:1",
               setups = setups,
+              deferred = deferred,
               backend = backend,
               keepAs = keepAs,
             )
@@ -279,6 +281,14 @@ val SimulatorSessionsTest by testSuite {
         assertEquals(null, engine(backend = SimulatorBackends.SIMULATOR), "asked for by name")
         assertEquals(null, engine(SimulatorMode.PAIRED))
         assertEquals(null, engine(SimulatorMode.WATCH))
+        runtime.others = listOf(runtime.apksim.copy(devices = listOf("phone", "watch")))
+        assertEquals(null, engine(SimulatorMode.PAIRED), "each, but not the two together")
+        runtime.others = listOf(runtime.others.single().copy(pairs = true))
+        assertEquals("apksim", engine(SimulatorMode.PAIRED))
+        assertEquals(
+          "apksim",
+          engine(SimulatorMode.PAIRED, deferred = setOf(SimulatorDevice.WATCH)),
+        )
         assertEquals(null, engine(sdk = 36))
         assertEquals(null, engine(keepAs = "github:1"))
         val config = registry.get("demo")!!.config

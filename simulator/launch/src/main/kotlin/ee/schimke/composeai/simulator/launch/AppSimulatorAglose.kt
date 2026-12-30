@@ -6,9 +6,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /**
- * One app on one device run by [aglose's apksim](https://github.com/aglose/apksim), in a jail:
- * `android-simulator <apk> --backend aglose`, in place of the simulator's JVM. It answers the same
- * control channel, less what apksim cannot do, which its `ready` event's `capabilities` say.
+ * One app on one device, or a phone and a watch paired, run by
+ * [aglose's apksim](https://github.com/aglose/apksim), each device in a jail: `android-simulator
+ * <apk> --backend aglose`, in place of the simulator's JVM. It answers the same control channel,
+ * less what apksim cannot do, which its `ready` event's `capabilities` say.
  *
  * [AppSimulatorApksim] is the Android CLI's apksim, which is unrelated. The app's network is the
  * simulator's own: none, or the jail's proxy and the hosts that lets it reach.
@@ -100,10 +101,11 @@ public object AppSimulatorAglose {
     .getOrDefault(false)
 
   /**
-   * Starts [launch]'s one app on apksim; [onEvent] as [AppSimulatorLauncher.start]'s. Its API level
-   * is [SDK] whatever [launch] says.
+   * Starts [launch]'s app on apksim, or its phone and watch, whose apps share the Wearable Data
+   * Layer; [onEvent] as [AppSimulatorLauncher.start]'s. Its API level is [SDK] whatever [launch]
+   * says.
    *
-   * @throws IllegalArgumentException when [launch] is more than one app on one of [devices].
+   * @throws IllegalArgumentException when [launch] is something else, or not on [devices].
    * @throws IllegalStateException when [unavailableReason] says why.
    */
   public fun start(
@@ -111,10 +113,11 @@ public object AppSimulatorAglose {
     host: AppSimulatorHost,
     onEvent: (AppSimulatorDevice, JsonObject) -> Unit = { _, _ -> },
   ): AppSimulatorSession {
-    val app = AppSimulatorBridge.app(launch, devices, ID)
+    val apps = AppSimulatorBridge.apps(launch, devices, ID, pairs = true)
     unavailableReason(host)?.let { throw IllegalStateException(it) }
     val apksim = checkNotNull(host.agloseApksim).absoluteFile
-    return AppSimulatorBridge.start(launch, host, app, onEvent) { place ->
+    return AppSimulatorBridge.start(launch, host, apps, onEvent) { place, setup ->
+      val device = place.app.device
       AppSimulatorBridge.Plan(
         command =
           command(
@@ -122,16 +125,17 @@ public object AppSimulatorAglose {
             cliJars = place.cliJars,
             launcher = launcher(apksim),
             apk = place.apk,
-            device = app.device,
-            setup = launch.setups[app.device],
+            device = device,
+            setup = setup,
             home = place.home,
             tmp = place.tmp,
-            network = launch.network,
+            network = network(launch, device),
             systemUi =
               launch.launcher &&
-                (app.device == AppSimulatorDevice.WATCH ||
-                  app.device == AppSimulatorDevice.PHONE && hasHomeScreen(launcher(apksim))),
+                (device == AppSimulatorDevice.WATCH ||
+                  device == AppSimulatorDevice.PHONE && hasHomeScreen(launcher(apksim))),
             proxySocket = place.proxySocket,
+            peer = place.shared?.let { peer(device, it) },
             state =
               launch.state?.let { state ->
                 File(place.home, "state.json").apply { writeText(state.toString()) }
@@ -141,6 +145,16 @@ public object AppSimulatorAglose {
       )
     }
   }
+
+  /** A paired watch is on its phone's network over Bluetooth, which apksim has as Wi-Fi. */
+  internal fun network(launch: AppSimulatorLaunch, device: AppSimulatorDevice): String? {
+    val paired = launch.apks.size > 1 && device == AppSimulatorDevice.WATCH
+    return launch.network?.let { if (paired && it != "offline") "wifi" else it }
+  }
+
+  /** `--peer`: the phone listens in [shared] and the watch, whenever it starts, looks for it. */
+  internal fun peer(device: AppSimulatorDevice, shared: File): String =
+    (if (device == AppSimulatorDevice.PHONE) "listen:" else "connect:") + File(shared, "dl.sock")
 
   /** The bridge's command line, its variables set by `env` in the jail. Pure, for tests. */
   internal fun command(
@@ -156,6 +170,7 @@ public object AppSimulatorAglose {
     systemUi: Boolean,
     proxySocket: String?,
     state: File? = null,
+    peer: String? = null,
   ): List<String> = buildList {
     add("/usr/bin/env")
     // AgloseBridge.LAUNCHER_ENV, in the CLI's module.
@@ -165,6 +180,7 @@ public object AppSimulatorAglose {
     addAll(listOf(apk.path, "--backend", ID, "--control", "stdio", "--headless", "--relaunch"))
     if (systemUi) add("--launcher")
     state?.let { addAll(listOf("--state", it.path)) }
+    peer?.let { addAll(listOf("--peer", it)) }
     addAll(listOf("--form-factor", device.formFactor))
     // Its other kinds of network (a VPN, a captive portal) apksim does not start on: Wi-Fi there.
     network?.let { addAll(listOf("--network", if (it in NETWORKS) it else "wifi")) }

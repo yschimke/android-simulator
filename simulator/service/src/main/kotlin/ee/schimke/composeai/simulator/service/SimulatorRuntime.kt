@@ -473,6 +473,7 @@ class LauncherSimulatorRuntime(
                 else ": no home screen",
             devices = AppSimulatorAglose.devices.map { it.serverDevice().id },
             sdk = AppSimulatorAglose.SDK,
+            pairs = true,
             unavailable = unavailable(AppSimulatorAglose::unavailableReason),
           ),
         )
@@ -635,7 +636,7 @@ class LauncherSimulatorRuntime(
         else -> throw IllegalArgumentException("no backend ${launch.backend}")
       }
     onLog("serve: simulator ${launch.sessionId}: starting ${launch.mode.id} on ${launch.backend}")
-    launch.apks.keys.forEach { onEvent(it, LAUNCHED_EVENT) }
+    (launch.apks.keys - launch.deferred).forEach { onEvent(it, LAUNCHED_EVENT) }
     val session =
       start(
         AppSimulatorLaunch(
@@ -644,6 +645,7 @@ class LauncherSimulatorRuntime(
           network = launch.network,
           launcher = launch.launcher,
           state = launch.launchState,
+          deferred = launch.deferred.map { it.launcherDevice() }.toSet(),
         ),
         host,
       ) { device, event ->

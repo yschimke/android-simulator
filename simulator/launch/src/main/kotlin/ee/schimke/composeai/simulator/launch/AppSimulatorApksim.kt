@@ -73,10 +73,10 @@ public object AppSimulatorApksim {
     host: AppSimulatorHost,
     onEvent: (AppSimulatorDevice, JsonObject) -> Unit = { _, _ -> },
   ): AppSimulatorSession {
-    val app = AppSimulatorBridge.app(launch, devices, ID)
+    val apps = AppSimulatorBridge.apps(launch, devices, ID)
     unavailableReason(host)?.let { throw IllegalStateException(it) }
     val cli = checkNotNull(host.apksimHome).absoluteFile
-    return AppSimulatorBridge.start(launch, host, app, onEvent) { place ->
+    return AppSimulatorBridge.start(launch, host, apps, onEvent) { place, setup ->
       AppSimulatorBridge.Plan(
         command =
           command(
@@ -84,8 +84,8 @@ public object AppSimulatorApksim {
             cliJars = place.cliJars,
             android = android(cli),
             apk = place.apk,
-            device = app.device,
-            setup = launch.setups[app.device],
+            device = place.app.device,
+            setup = setup,
             home = place.home,
             tmp = place.tmp,
             proxySocket = place.proxySocket,

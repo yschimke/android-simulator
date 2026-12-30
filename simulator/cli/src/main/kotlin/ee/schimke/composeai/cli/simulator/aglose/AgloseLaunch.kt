@@ -115,8 +115,10 @@ internal sealed interface AgloseLaunch {
         )
       }
       if (backend == LaunchTopology.ROBOLECTRIC) {
-        if (AgloseBridge.RELAUNCH !in args) return Simulator()
-        return Refused("${AgloseBridge.RELAUNCH} is only for $FLAG $BACKEND")
+        val ours =
+          listOf(AgloseBridge.RELAUNCH, AgloseBridge.PEER).firstOrNull { it in args }
+            ?: return Simulator()
+        return Refused("$ours is only for $FLAG $BACKEND")
       }
       return try {
         val bridgeArgs =
@@ -313,6 +315,11 @@ internal sealed interface AgloseLaunch {
           "--one-process" -> oneProcess = true
           AgloseBridge.RELAUNCH -> relaunch = true
           "--from-snapshot" -> from = value()
+          AgloseBridge.PEER ->
+            value().let {
+              if (!PEER.matches(it)) throw Unsupported("$flag takes listen:PATH or connect:PATH")
+              passed += listOf(flag, it)
+            }
           AgloseReload.PROJECT,
           in AgloseReload.OPTIONS -> project += listOf(flag, value())
           AgloseReload.LIVE -> live = true
@@ -658,6 +665,7 @@ internal sealed interface AgloseLaunch {
 
     private const val TOGETHER =
       "apksim takes a display's width and height together in --qualifiers"
+    private val PEER = Regex("(listen|connect):/.+")
     private val PIXELS = Regex("[1-9]\\d*x[1-9]\\d*")
     private val PLACE = Regex("-?\\d+(\\.\\d+)?,-?\\d+(\\.\\d+)?")
 

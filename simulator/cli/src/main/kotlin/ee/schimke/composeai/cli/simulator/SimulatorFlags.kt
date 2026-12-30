@@ -153,6 +153,7 @@ private val LAUNCH_VALUE_FLAGS: Set<String> =
     "--network",
     "--network-replay",
     "--network-replay-miss",
+    "--peer",
     "--pair",
     "--pair-module",
     "--pair-qualifiers",

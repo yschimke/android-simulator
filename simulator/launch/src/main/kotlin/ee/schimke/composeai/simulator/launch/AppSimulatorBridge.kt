@@ -1,20 +1,25 @@
 package ee.schimke.composeai.simulator.launch
 
+import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxPolicy
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxProxy
 import ee.schimke.composeai.simulator.launch.sandbox.Seatbelt
+import java.io.Closeable
 import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.serialization.json.JsonObject
 
 /**
- * One app on one device run by another engine than the simulator, in a jail: the command line
- * tool's bridge to that engine ([AppSimulatorApksim], [AppSimulatorAglose]) in place of the
- * simulator's JVM, on the same control channel.
+ * An app on a device, or on each of a pair, run by another engine than the simulator, in a jail:
+ * the command line tool's bridge to that engine ([AppSimulatorApksim], [AppSimulatorAglose]) in
+ * place of the simulator's JVM, on the same control channel.
  */
 internal object AppSimulatorBridge {
   /** What a session's jail has, for its [Plan]. */
   class Place(
+    val app: AppSimulatorApp,
     val java: File,
     val cliJars: List<File>,
     val apk: File,
@@ -22,6 +27,8 @@ internal object AppSimulatorBridge {
     val tmp: File,
     /** The jail's filtering proxy, where the session's app has a network ([SandboxProxy]). */
     val proxySocket: String? = null,
+    /** A directory that a pair's jails share, for the socket their bridges' engines meet on. */
+    val shared: File? = null,
   )
 
   /** A bridge's command line, and what it reads besides the JDK, the APK and the distribution. */
@@ -42,56 +49,80 @@ internal object AppSimulatorBridge {
     }
 
   /**
-   * [launch]'s one app.
+   * [launch]'s app, or with [pairs] each app of its phone and watch.
    *
-   * @throws IllegalArgumentException when [launch] is more than one app on one of [devices].
+   * @throws IllegalArgumentException when [launch] is something else, or not on [devices].
    */
-  fun app(
+  fun apps(
     launch: AppSimulatorLaunch,
     devices: Set<AppSimulatorDevice>,
     backend: String,
-  ): AppSimulatorApp {
-    require(launch.apks.size == 1 && launch.installs.values.all { it.isEmpty() }) {
-      "a session on $backend is one app on one device"
+    pairs: Boolean = false,
+  ): List<AppSimulatorApp> {
+    val pair = pairs && launch.apks.keys == PAIR
+    require((launch.apks.size == 1 || pair) && launch.installs.values.all { it.isEmpty() }) {
+      "a session on $backend is one app on one device" +
+        if (pairs) ", or a phone and a watch" else ""
     }
-    require(launch.deferred.isEmpty() && launch.restoreData.isEmpty() && launch.plugins.isEmpty()) {
-      "a session on $backend starts at once, afresh and without plugins"
+    require(launch.restoreData.isEmpty() && launch.plugins.isEmpty()) {
+      "a session on $backend starts afresh and without plugins"
     }
-    val (device, apk) = launch.apks.entries.first()
-    require(device in devices) { "$backend is no ${device.id}" }
-    return AppSimulatorApp(device, ApkPackage.name(apk) ?: apk.nameWithoutExtension)
+    return launch.apks.map { (device, apk) ->
+      require(device in devices) { "$backend is no ${device.id}" }
+      AppSimulatorApp(device, ApkPackage.name(apk) ?: apk.nameWithoutExtension)
+    }
   }
 
-  /** Starts [app] as [plan] says, in a jail of its own. */
+  private val PAIR = setOf(AppSimulatorDevice.PHONE, AppSimulatorDevice.WATCH)
+
+  /**
+   * Starts [apps] as [plan] says, each in a jail of its own; those of [launch]'s deferred devices
+   * when they are asked for. [plan] is given the device's setup of that time.
+   */
   fun start(
     launch: AppSimulatorLaunch,
     host: AppSimulatorHost,
-    app: AppSimulatorApp,
+    apps: List<AppSimulatorApp>,
     onEvent: (AppSimulatorDevice, JsonObject) -> Unit,
-    plan: (Place) -> Plan,
+    plan: (Place, AppSimulatorDeviceSetup?) -> Plan,
   ): AppSimulatorSession {
-    checkNotNull(host.sandbox).unavailableReason()?.let {
+    val sandbox = checkNotNull(host.sandbox)
+    sandbox.unavailableReason()?.let {
       throw IllegalStateException("the simulator's sandbox cannot run here: $it")
     }
     val java = AppSimulatorLauncher.javaBinary(host.java)?.absoluteFile
     checkNotNull(java) { "a bridge needs Java 21+" }
-    val apk = launch.apks.getValue(app.device).absoluteFile
+    val shared =
+      if (apps.size == 1) null
+      else {
+        sandbox.workDir.absoluteFile.mkdirs()
+        Files.createTempDirectory(sandbox.workDir.absoluteFile.toPath(), "s-").toFile()
+      }
+    val setups = ConcurrentHashMap(launch.setups)
+    val eager = apps.filter { it.device !in launch.deferred }
     val session =
       AppSimulatorLauncher.Session(
-        apps = listOf(app),
-        launched = listOf(app),
-        launchApp = { launchBridge(it, apk, host, java, plan) },
+        apps = apps,
+        launched = eager,
+        launchApp = { app ->
+          val apk = launch.apks.getValue(app.device).absoluteFile
+          launchBridge(app, apk, host, java, shared) { plan(it, setups[app.device]) }
+        },
+        deferred = launch.deferred,
+        deviceStarts = launch.deferred.associateWith { d -> apps.filter { it.device == d } },
+        setSetup = { device, setup -> setups[device] = setup },
         buses = emptyMap(),
         hubs = emptyList(),
         sdcards = emptyList(),
-        held = emptyList(),
+        // What the apps left there may be links to anywhere: deleted, never followed.
+        held = listOfNotNull(shared?.let { Closeable { SandboxFiles.deleteTree(it) } }),
         onEvent = onEvent,
         closedFlag = AtomicBoolean(false),
         // Its data is the jail's, gone with it: a session that ended does not come back empty.
         maxStarts = 1,
       )
     try {
-      session.ensure(app)
+      eager.forEach(session::ensure)
     } catch (e: Throwable) {
       session.close()
       throw e
@@ -104,6 +135,7 @@ internal object AppSimulatorBridge {
     apk: File,
     host: AppSimulatorHost,
     java: File,
+    shared: File?,
     plan: (Place) -> Plan,
   ): AppSimulatorLauncher.DeviceProcess {
     val jail = checkNotNull(host.sandbox).simulator()
@@ -113,12 +145,14 @@ internal object AppSimulatorBridge {
       val planned =
         plan(
           Place(
+            app,
             java,
             cliJars,
             apk,
             jail.home,
             jail.tmp,
             jail.properties[SimulatorJvm.PROPERTY_PROXY_SOCKET],
+            shared,
           ),
         )
       val jailed =
@@ -128,6 +162,7 @@ internal object AppSimulatorBridge {
             setOfNotNull(SandboxPolicy.jdkOf(java), apk, AppSimulatorAdb.home(host)) +
               planned.reads,
           readAt = planned.readAt,
+          extraWrite = setOfNotNull(shared),
         )
       val process = host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE).start()
       return AppSimulatorLauncher.DeviceProcess(app, process, jail)
