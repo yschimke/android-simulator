@@ -28,6 +28,7 @@ import java.util.Base64
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
@@ -316,33 +317,37 @@ class WebPreviewShots {
 
     // A server with another engine beside the simulator offers it; picked, the page says what it
     // is.
-    runtime.others =
-      listOf(
-        SimulatorBackendV1(
-          "aglose",
-          "apksim",
-          "aglose's apksim, on Android 37's framework",
-          SimulatorDevice.entries.map { it.id } - SimulatorDevice.QUEST.id,
-          sdk = 37,
-        ),
+    val aglose =
+      SimulatorBackendV1(
+        "aglose",
+        "apksim",
+        "aglose's apksim, on Android 37's framework",
+        SimulatorDevice.entries.map { it.id } - SimulatorDevice.QUEST.id,
+        sdk = 37,
       )
+    runtime.others = listOf(aglose)
     page.navigate("$base/simulator/demo")
     await("#sim-backend-wrap:not([hidden])")
     page.selectOption("#sim-backend", "aglose")
     await(".device.pending.phone button.go")
     shot("viewer-start-backend", "Viewer: apksim chosen to run the phone, not yet started")
-    // An app whose own setting picks the engine: the page leaves it to the server, and has the menu
-    // only where the address asks for it.
+    // An app whose own setting picks the engine: the menu leaves it to the server, and has every
+    // engine by name.
     registry.putConfig("demo", SimulatorAppConfig(label = "Demo", backend = "aglose"))
     page.navigate("$base/simulator/demo")
+    await("#sim-backend-wrap:not([hidden])")
     await(".device.pending.phone button.go")
-    assertEquals(0, page.locator("#sim-backend-wrap:not([hidden])").count())
-    shot("viewer-start-backend-automatic", "Viewer: the server chooses the engine, so no menu")
+    assertEquals("", page.locator("#sim-backend").inputValue())
+    assertEquals(
+      listOf("Automatic", "apksim", "android-simulator"),
+      page.locator("#sim-backend option").allTextContents(),
+    )
+    shot("viewer-start-backend-automatic", "Viewer: the engine menu, left to the server")
     page.navigate("$base/simulator/demo?backend=simulator")
     await("#sim-backend-wrap:not([hidden])")
     await(".device.pending.phone button.go")
     assertEquals("simulator", page.locator("#sim-backend").inputValue())
-    shot("viewer-start-backend-override", "Viewer: ?backend= shows the menu, the simulator by name")
+    shot("viewer-start-backend-override", "Viewer: ?backend= chooses the simulator by name")
     registry.putConfig("demo", SimulatorAppConfig(label = "Demo"))
     runtime.others = emptyList()
     page.navigate("$base/simulator/demo")
@@ -954,6 +959,79 @@ class WebPreviewShots {
       "viewer-version-builds",
       "Viewer: the version menu, a pull request's and a branch's builds",
     )
+
+    // An imported app's releases, and a pull request with a build of an older commit: the menu has
+    // the newest of each, by day and commit, until more are asked for.
+    val tags =
+      listOf("20260101-c6630be", "20251213-3a87b66", "20251212-d768c2b").map {
+        "sim-imported-$it-606cf68"
+      }
+    for (tag in tags) {
+      registry.installApk("imported", SimulatorDevice.PHONE, SimulatorFixtures.phoneApk(), tag)
+    }
+    registry.selectVersion("imported", tags.first())
+    registry.putConfig(
+      "imported",
+      SimulatorAppConfig(label = "Imported", repository = "example/demo", backend = "aglose"),
+    )
+    buildsNow = FIXED_TIME - 20 * 60_000L
+    val newer =
+      builds.createBuild(
+        project,
+        pr = 12,
+        headSha = "5".repeat(7) + "0".repeat(33),
+        publisher = "octocat",
+        runUrl = null,
+        requestedVisibility = "link",
+        body = SimulatorFixtures.phoneApk().inputStream(),
+        prTitle = "Add a loud banner for trying out simulator PR builds",
+      )
+    assertIs<SimulatorBuildRegistry.CreateResult.Ok>(newer)
+    buildsNow = FIXED_TIME
+    runtime.others = listOf(aglose)
+    page = browser.newContext(contextOptions()).newPage()
+    watch(page)
+    page.navigate("$base/simulator/imported")
+    await("#sim-version-wrap:not([hidden])")
+    await("#sim-backend-wrap:not([hidden])")
+    fun versionLabels() = page.locator("#sim-version option").allTextContents()
+    val openList =
+      "() => { const s = document.getElementById('sim-version'); s.size = s.options.length + s.querySelectorAll('optgroup').length }"
+    assertEquals("1 Jan · c6630be (latest)", versionLabels().first())
+    assertEquals(tags.first(), page.locator("#sim-version").getAttribute("title"))
+    assertFalse(versionLabels().any { "3a87b66" in it || "1111111" in it }, "${versionLabels()}")
+    assertTrue(versionLabels().any { "5555555" in it }, "${versionLabels()}")
+    shot("viewer-menus", "Viewer: the app version and engine menus, before it starts")
+    page.evaluate(openList)
+    shot("viewer-version-latest", "Viewer: the version menu, the latest of each branch only")
+    page.click("#sim-version-more")
+    assertEquals("13 Dec 2025 · 3a87b66", versionLabels()[1])
+    assertTrue(versionLabels().any { "1111111" in it }, "${versionLabels()}")
+    page.evaluate(openList)
+    shot("viewer-version-more", "Viewer: the version menu, older builds asked for")
+    // An older release that the address asks for is listed, and stays chosen.
+    page.navigate("$base/simulator/imported?version=${tags[1]}")
+    await("#sim-version-wrap:not([hidden])")
+    assertEquals(tags[1], page.locator("#sim-version").inputValue())
+    page.click("#sim-version-more")
+    page.click("#sim-version-more")
+    assertEquals(tags[1], page.locator("#sim-version").inputValue())
+    // Running, the page names the engine, whoever chose it.
+    for ((asked, name) in listOf("" to "apksim", "simulator" to "android-simulator")) {
+      page.navigate("$base/simulator/imported?backend=$asked")
+      await(".device.pending.phone button.go")
+      page.click(".device.pending.phone button.go")
+      await(".device.pending.phone .status")
+      ready(SimulatorDevice.PHONE)
+      await(".device.live.phone")
+      await("#sim-engine:has-text(\"Engine: $name\")")
+      page.waitForTimeout(500.0)
+      shot("viewer-live-engine-$name", "Viewer: a session running on $name, which it says")
+      page.click("#sim-stop")
+      await("#sim-backend-wrap:not([hidden])")
+      assertTrue(page.locator("#sim-engine").isHidden)
+    }
+    runtime.others = emptyList()
 
     // A pull request build's own page: the PR's title and links, the commit, who published it.
     page = browser.newContext(contextOptions()).newPage()

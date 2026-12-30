@@ -481,7 +481,7 @@ class LauncherSimulatorRuntime(
         add(
           SimulatorBackendV1(
             id = AppSimulatorApksim.ID,
-            label = "Android CLI apksim (experimental)",
+            label = "Android CLI (experimental)",
             summary =
               "Google's Android ${AppSimulatorApksim.SDK} framework, without the simulator's own " +
                 "features: no sound, home screen or Google Play services",

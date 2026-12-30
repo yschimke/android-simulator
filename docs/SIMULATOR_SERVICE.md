@@ -275,8 +275,8 @@ upload never supplies it. Without one, a face runs as it is.
 
 ## Other backends
 
-A session can run on another engine than this simulator. The app's page then has a menu for it, a
-session's start takes `"backend": "<id>"`, and `/status.json` lists each under `backends` with why it
+A session can run on another engine than this simulator. The app's page then has an Engine menu
+(apksim, android-simulator, Android CLI), and names the engine while a session runs; a session's start takes `"backend": "<id>"`, and `/status.json` lists each under `backends` with why it
 is unavailable, if it is. The session's lane names the `commands` that the backend answers, its
 `limits` and what is `missing`; the page hides the rest. Such a session is one app on one device. It
 cannot be embedded or paired, takes no API level, skips fixture steps that the backend has no command
@@ -291,8 +291,8 @@ started later, a handoff, an adb device, kept app data, another API level, a dev
 those that answer serial Bluetooth sockets (`rfcomm` events) with such commands, `httpProxy` or
 `proxyCaPem`, a face without code, an app with no activity to start, or a backend that is unavailable.
 `sim-web` logs which and why, and the start's answer names the `backend` that runs. `"backend":
-"simulator"` asks for this simulator, in a start or in an app's config. With a default set, the page has
-no menu for it unless `?backend=` is in the URL.
+"simulator"` asks for this simulator, in a start or in an app's config. With a default set, the page's
+menu starts on Automatic, which is a start that names none; `?backend=<id>` in the URL chooses for it.
 
 **Its network** is this simulator's: none, or the hosts of [`allowHosts`, and those asked
 about](#security-model) through the jail's `SandboxProxy`, at ports 80 and 443. The bridge listens on a loopback
@@ -734,6 +734,11 @@ phone sessions, or 4–7 pairs, *at once*; CPU allows ~20 actively viewed phones
 hibernation, many more can be *open*: the budget bounds the running ones, and an idle tab costs a
 hibernated session's bookkeeping until touched. A popular public instance should size memory for its
 concurrently *active* users and let hibernation absorb the rest, at the cost of a ~6–9 s wake.
+
+**The App version menu** has an app's latest release and the newest build of each pull request and
+branch (and variant); its "More builds" adds the older ones the service keeps. An imported release's tag
+(`sim-<app>-<date>-<commit>-<setup>`) is shown as its day and commit, with the tag on hover. Nothing chosen
+starts the latest release.
 
 **Pull request builds** stay off the index: each is offered in its app's version menu, under
 "Pull requests", to whoever may list it. A build belongs to the apps of its repository that install

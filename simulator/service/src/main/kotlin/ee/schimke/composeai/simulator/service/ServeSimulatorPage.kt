@@ -50,8 +50,7 @@ internal fun simulatorViewerBody(
   backends: List<SimulatorBackendV1> = emptyList(),
   /**
    * Whether the server chooses what runs a session that names nothing
-   * ([SimulatorSessions.choosesBackend]): the page then shows no choice unless `?backend=` is in
-   * the URL.
+   * ([SimulatorSessions.choosesBackend]): the page's engine menu then starts on "Automatic".
    */
   automaticBackend: Boolean = false,
   /**
@@ -127,10 +126,11 @@ internal fun simulatorViewerBody(
   <header class="bar topbar">
     <div class="ident">$home<strong id="sim-title">${html(label ?: appId)}</strong>
       <span id="sim-mode-wrap" hidden><select id="sim-mode" aria-label="Device"></select></span>
-      <span id="sim-version-wrap" hidden><select id="sim-version" aria-label="Version"></select></span>
-      <span id="sim-backend-wrap" hidden><select id="sim-backend" aria-label="Runs on"></select></span>
+      <span id="sim-version-wrap" hidden><label class="pick"><span>App version</span><select id="sim-version"></select></label><button id="sim-version-more" class="link" type="button" hidden>More builds</button></span>
+      <span id="sim-backend-wrap" hidden><label class="pick" title="What runs the app"><span>Engine</span><select id="sim-backend"></select></label></span>
       <span id="sim-keep-wrap" class="keep" hidden><label class="check" title="Start from what this app stored in your last session, such as a sign-in, and keep what this one leaves. Only sessions of your account get it."><input id="sim-keep" type="checkbox"> Keep app data</label><button id="sim-forget" class="link" type="button" hidden>Forget</button></span>
       <span id="sim-live" class="live-pill" hidden><i aria-hidden="true"></i><span id="sim-live-label">Live</span> <span id="sim-remaining" class="muted"></span></span>
+      <span id="sim-engine" class="muted" title="What runs this session" hidden></span>
     </div>
     <div class="actions">
       <button id="sim-start" class="primary" type="button" hidden>Start</button>

@@ -190,23 +190,28 @@
   const showSdkPicker = params.has('sdk');
   const requestedSdk = sdkParam ? Number(sdkParam) : NaN;
   const defaultSdk = SDKS.includes(requestedSdk) ? requestedSdk : SDKS[0];
-  // What else can run the app, beside the simulator ("Simulator", which has every feature here): a
-  // session is then one device, and its lane says what that backend can do. `?backend=<id>` picks it.
+  // What else can run the app, beside the simulator ("android-simulator", which has every feature): a
+  // session is then one device, and its lane says what that backend can do. The page's "Engine" menu
+  // picks it, as `?backend=<id>` does.
   const BACKENDS = cfg.backends || [];
-  // Where the server chooses, the page leaves it to: the menu is there with `?backend=` in the URL
-  // only, and has the simulator by name.
+  // Where the server chooses, the menu starts on "Automatic", and has the simulator by name too.
   const AUTOMATIC = !!cfg.automaticBackend;
-  const offersBackends = () => BACKENDS.length > 0 && (!AUTOMATIC || params.has('backend'));
+  const SIMULATOR_NAME = 'android-simulator';
+  const offersBackends = () => BACKENDS.length > 0;
+  const backendName = (id) => (id ? (BACKENDS.find((b) => b.id === id) || { label: id }).label : SIMULATOR_NAME);
   const chosenBackend = () => BACKENDS.find((b) => b.id === $('sim-backend').value);
   function initBackends() {
     if (!offersBackends()) return;
     const sel = $('sim-backend');
-    sel.appendChild(new Option(AUTOMATIC ? 'Automatic' : 'Simulator', ''));
-    if (AUTOMATIC) sel.appendChild(new Option('Simulator', 'simulator'));
+    sel.appendChild(new Option(AUTOMATIC ? 'Automatic' : SIMULATOR_NAME, ''));
     BACKENDS.forEach((b) => { const o = new Option(b.label, b.id); o.title = b.summary; sel.appendChild(o); });
+    if (AUTOMATIC) {
+      sel.options[0].title = 'The usual engine for this app, or ' + SIMULATOR_NAME + ' where that one cannot run it';
+      sel.insertBefore(new Option(SIMULATOR_NAME, 'simulator'), sel.options[2] || null);
+    }
     if (Array.from(sel.options).some((o) => o.value === params.get('backend'))) sel.value = params.get('backend');
     sel.onchange = () => {
-      if (sel.value) params.set('backend', sel.value); else if (AUTOMATIC) params.set('backend', ''); else params.delete('backend');
+      if (sel.value) params.set('backend', sel.value); else params.delete('backend');
       history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + location.hash);
       describeBackend(); initPlan(planModes, available.find((d) => plan.get(d).shown));
     };
@@ -305,7 +310,7 @@
     }
     // The server's phases and times are the simulator's own.
     const backend = chosenBackend();
-    if (backend && stageInfo && stageInfo.stage !== 'queued') return 'Starting on ' + backend.id;
+    if (backend && stageInfo && stageInfo.stage !== 'queued') return 'Starting on ' + backend.label;
     return stageInfo ? stageInfo.label : 'Asking for a simulator';
   }
 
@@ -538,17 +543,47 @@
     const title = b.title ? (b.title.length > 48 ? b.title.slice(0, 47) + '…' : b.title) : '';
     return (b.pr ? 'PR #' + b.pr : b.branch ? b.branch : 'Build') + (title ? ' · ' + title : '') + (b.variant ? ' · ' + b.variant : '') + (b.sha ? ' (' + b.sha + ')' : '');
   }
+  // A release's name in the menu. An imported app's tag, `sim-<app>-<yyyymmdd>-<commit>-<setup>`, reads
+  // as its day and commit, `29 Dec · c6630be`; any other tag is the app's own, and stays as it is.
+  function versionLabel(tag) {
+    const m = /^sim-.+-(\d{4})(\d\d)(\d\d)-([0-9a-f]{7,40})-[0-9a-f]+$/.exec(tag);
+    if (!m) return tag;
+    const day = new Date(Date.UTC(+m[1], m[2] - 1, +m[3]));
+    const year = +m[1] === new Date().getFullYear() ? undefined : 'numeric';
+    return day.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year, timeZone: 'UTC' }) + ' · ' + m[4].slice(0, 7);
+  }
+  // The newest build of each pull request or branch, and variant ([builds] is newest first).
+  function newestBuilds(builds) {
+    const seen = new Set();
+    return builds.filter((b) => {
+      const line = JSON.stringify([b.pr, b.branch, b.variant, b.pr || b.branch ? null : b.buildId]);
+      return !seen.has(line) && seen.add(line);
+    });
+  }
   let versionMenu = { versions: [], builds: [], appId: null };
+  // Whether the menu has the older builds too: until asked for, it has the newest of each line, and
+  // the one that is chosen.
+  let allBuilds = false;
   function setVersions(versions, builds, appId) {
     versionMenu = { versions, builds: builds || [], appId: appId || null };
     const sel = $('sim-version'); const was = sel.value; sel.innerHTML = '';
-    const option = (parent, value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; parent.appendChild(o); };
-    versions.forEach((v, i) => option(sel, v, i ? v : v + ' (latest)'));
+    const option = (parent, value, text, title) => { const o = document.createElement('option'); o.value = value; o.textContent = text; if (title) o.title = title; parent.appendChild(o); };
+    const wanted = thisBuild ? 'build:' + thisBuild : (was || params.get('version'));
+    const newest = newestBuilds(versionMenu.builds);
+    const shownBuilds = versionMenu.builds.filter((b) => allBuilds || newest.includes(b) || 'build:' + b.buildId === wanted);
+    const shownVersions = versions.filter((v, i) => allBuilds || !i || v === wanted);
+    const labels = versions.map(versionLabel);
+    shownVersions.forEach((v) => {
+      const i = versions.indexOf(v);
+      // Two releases of a day and commit, set up differently, are told apart by their tags.
+      const label = labels.indexOf(labels[i]) === labels.lastIndexOf(labels[i]) ? labels[i] : v;
+      option(sel, v, i ? label : label + ' (latest)', v);
+    });
     // An app of uploaded APKs has no releases: what it runs is its current upload.
     if (!versions.length && versionMenu.builds.length) option(sel, '', 'Current upload');
     // Pull request builds, then a branch's lasting builds, each under its own heading.
     for (const [label, of] of [['Pull requests', (b) => !b.branch], ['Branches', (b) => !!b.branch]]) {
-      const builds = versionMenu.builds.filter(of);
+      const builds = shownBuilds.filter(of);
       if (!builds.length) continue;
       const group = document.createElement('optgroup'); group.label = label;
       builds.forEach((b) => {
@@ -564,12 +599,24 @@
       option(sel, 'build:' + thisBuild, 'This build (replaced)');
     }
     const values = Array.from(sel.options).map((o) => o.value);
-    const wanted = thisBuild ? 'build:' + thisBuild : (was || params.get('version'));
     if (wanted && values.includes(wanted)) sel.value = wanted;
-    $('sim-version-wrap').hidden = values.length < 2;
+    const older = allBuilds ? versions.length > 1 || newest.length < versionMenu.builds.length
+      : shownVersions.length < versions.length || shownBuilds.length < versionMenu.builds.length;
+    titleVersion();
+    $('sim-version-more').hidden = !older;
+    $('sim-version-more').textContent = allBuilds ? 'Latest only' : 'More builds';
+    $('sim-version-more').title = allBuilds ? 'List the latest build of each branch only' : 'List older builds too';
+    $('sim-version-wrap').hidden = !!session || (values.length < 2 && !older);
   }
+  // The full tag of the release that is chosen, for a pointer over the closed menu.
+  function titleVersion() { const o = $('sim-version').selectedOptions[0]; $('sim-version').title = o ? o.title : ''; }
+  $('sim-version-more').onclick = () => {
+    allBuilds = !allBuilds;
+    setVersions(versionMenu.versions, versionMenu.builds, versionMenu.appId);
+  };
   $('sim-version').addEventListener('change', (e) => {
     const v = e.target.value;
+    titleVersion();
     if (v.startsWith('build:')) {
       const b = versionMenu.builds.find((x) => 'build:' + x.buildId === v);
       if (b && b.buildId !== thisBuild) location.assign(b.path);
@@ -2106,7 +2153,7 @@ if (s.canvas) {
     resetPlan();
     setModes(Array.from($('sim-mode').options).map((o) => o.value));
     setVersions(versionMenu.versions, versionMenu.builds, versionMenu.appId);
-    $('sim-backend-wrap').hidden = !offersBackends(); keepShown();
+    $('sim-backend-wrap').hidden = !offersBackends(); $('sim-engine').hidden = true; keepShown();
     say(reason || 'The session ended.');
     pending.forEach((resolve) => resolve({ ok: false, error: 'the session ended' })); pending.clear();
     toParent('ended', { stage: m.stage, code: m.code, reason });
@@ -2376,7 +2423,10 @@ if (s.canvas) {
   function backendLane(m) {
     $('sim-audio').hidden = missing('audio');
     $('sim-save-rc').hidden = missing('displayList');
-    if (m.backend) say('Running on ' + m.backend + (m.limits && m.limits.length ? ': ' + m.limits.join('; ') : '') + '.');
+    // Always there while a session runs, as the server may have chosen, and not what it usually does.
+    $('sim-engine').hidden = !offersBackends();
+    $('sim-engine').textContent = 'Engine: ' + backendName(m.backend);
+    if (m.backend) say('Running on ' + backendName(m.backend) + (m.limits && m.limits.length ? ': ' + m.limits.join('; ') : '') + '.');
   }
   function deviceMenu(device) {
     const allowed = allowedNow();

@@ -623,9 +623,9 @@ class SimulatorSessions(
   }
 
   /**
-   * Whether a session that names no backend may run on another than the simulator: the page then
-   * offers no choice of its own ([simulatorViewerBody]). [build] is the default of the project
-   * whose build the page is for ([SimulatorProjectConfig.backend]).
+   * Whether a session that names no backend may run on another than the simulator: the page's
+   * engine menu then starts on "Automatic" ([simulatorViewerBody]). [build] is the default of the
+   * project whose build the page is for ([SimulatorProjectConfig.backend]).
    */
   fun choosesBackend(build: String? = null): Boolean =
     listOfNotNull(defaultBackend, build)
