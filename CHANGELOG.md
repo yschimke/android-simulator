@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.37.0](https://github.com/yschimke/android-simulator/compare/v1.36.0...v1.37.0) (2026-12-30)
+
+
+### Features
+
+* **simulator:** control panels on the apksim backend ([#924](https://github.com/yschimke/android-simulator/issues/924)) ([69504d2](https://github.com/yschimke/android-simulator/commit/69504d246a62d8f0711e69fd3fb86f42ab4b18c1))
+
+
+### Bug Fixes
+
+* **simulator:** our apksim build 2026.12.30.2, with network and web pages in a sandbox ([#922](https://github.com/yschimke/android-simulator/issues/922)) ([59aae5e](https://github.com/yschimke/android-simulator/commit/59aae5e8eee449052e5414ec0e0b2f7c4078bd07))
+
 ## [1.36.0](https://github.com/yschimke/android-simulator/compare/v1.35.0...v1.36.0) (2026-12-30)
 
 
