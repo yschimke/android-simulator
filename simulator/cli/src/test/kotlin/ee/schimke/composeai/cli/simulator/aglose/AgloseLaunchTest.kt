@@ -587,12 +587,14 @@ val AgloseLaunchTest by testSuite {
         val offline =
           assertIs<AgloseLaunch.Paired>(of(*args.take(5).toTypedArray(), "--network=offline"))
         assertTrue("--wifi" in offline.phone && "--wifi" in offline.watch, "$offline")
+        val older = assertIs<AgloseLaunch.Simulator>(of(*args, pairs = false))
+        assertContains(older.note!!, "no Wearable Data Layer")
       }
 
       test("the flag refuses what apksim cannot do, by name") {
         fun refused(vararg args: String, form: ApkFormFactor = ApkFormFactor.PHONE) =
           assertIs<AgloseLaunch.Refused>(of(*args, "--backend", "aglose", form = form)).message
-        for (one in listOf("--scenario", "--project", "--from-snapshot")) {
+        for (one in listOf("--scenario", "--project", "--from-snapshot", "--install", "--apps")) {
           assertContains(refused("a.apk", "--pair", "w.apk", one, "x"), "no $one with --pair")
         }
         assertContains(refused("a.apk", "--sdk", "36"), "API 37, not 36")
@@ -648,6 +650,7 @@ private class AgloseLaunchFixture {
     snapshot: File? = null,
     startsFromData: Boolean = true,
     severalApps: Boolean = true,
+    pairs: Boolean = true,
     installed: String? = null,
     scenario: String? = null,
     built: () -> File = { error("a build") },
@@ -671,6 +674,7 @@ private class AgloseLaunchFixture {
       snapshot = { name, _ -> snapshot ?: error("no snapshot by the name $name") },
       startsFromData = { startsFromData },
       severalApps = { severalApps },
+      pairs = { pairs },
       install = { installed },
       scenario = { scenario },
       build = {

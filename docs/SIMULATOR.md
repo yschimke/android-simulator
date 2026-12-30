@@ -7302,8 +7302,9 @@ On apksim, the default, `--pair <wear.apk>` runs the two apps in an apksim each,
 Data Layer of our build: data items, messages, requests, capabilities, channels and "open on phone".
 `--pair-qualifiers`, `"device":"watch"` and the prefixed log lines are as below. It lacks the
 `dataLayer` command and the `datalayer` events, and does not show the phone's notifications on the
-watch: `--backend robolectric` has them. `--project`, `--pair-module`, `--scenario`
-and `--from-snapshot` with a pair run on Robolectric too. What follows is Robolectric's.
+watch: `--backend robolectric` has them. `--project`, `--pair-module`, `--scenario`,
+`--from-snapshot`, `--install` and `--apps` with a pair run on Robolectric too. What follows is
+Robolectric's.
 
 `--pair <wear.apk>` runs a Wear OS APK in a second simulator (a round watch display,
 `--pair-qualifiers` to change it) and joins the two with a simulated Wearable Data Layer:

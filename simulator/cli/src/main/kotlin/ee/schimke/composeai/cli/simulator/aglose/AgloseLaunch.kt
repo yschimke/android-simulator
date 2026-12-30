@@ -78,6 +78,8 @@ internal sealed interface AgloseLaunch {
     /** Those that apksim has for one app only. */
     private val ALONE =
       setOf("--scenario", "--from-snapshot", AgloseReload.PROJECT, AgloseReload.LIVE) +
+        // `"device":"phone/<package>"` names an app of the simulator's pairs.
+        setOf("--install", "--apps") +
         setOf(AgloseBridge.PEER, AglosePrivacy.FLAG)
 
     /** A desktop app's launch is [AgloseDesktop]'s; one that it left alone is not for apksim. */
@@ -116,6 +118,9 @@ internal sealed interface AgloseLaunch {
       },
       startsFromData: () -> Boolean = { takes(env, AgloseSnapshots.FROM) },
       severalApps: () -> Boolean = { able(env, AgloseBridge::takesSeveral) },
+      pairs: () -> Boolean = {
+        able(env) { AgloseGoogle.available(it) && AgloseBridge.takes(it, AgloseGoogle.WEARABLE) }
+      },
       build: (List<String>) -> File = ::built,
       /** Has the build here, downloaded if need be; why not, when that fails. */
       install: () -> String? = { install(env) },
@@ -172,6 +177,8 @@ internal sealed interface AgloseLaunch {
         val launch =
           if (PAIR in args) {
             val (phone, watch) = paired(args)
+            if (!pairs())
+              throw Unsupported("this apksim build has no Wearable Data Layer for $PAIR")
             Paired(bridgeArgsOf(phone), bridgeArgsOf(watch))
           } else Aglose(bridgeArgsOf(args))
         unavailable()?.let { throw Unsupported(it) }
