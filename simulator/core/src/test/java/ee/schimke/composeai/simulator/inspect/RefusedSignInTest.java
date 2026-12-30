@@ -25,10 +25,14 @@ public class RefusedSignInTest {
     assertTrue(RefusedSignIn.simulated("Bearer " + EMULATOR_TOKEN));
     String rs256 = base64("{\"alg\":\"RS256\"}") + "." + base64("{\"sub\":\"u\"}") + ".";
     assertTrue(RefusedSignIn.simulated("bearer " + rs256 + "sim-sig"));
+    // As Credential Manager's Google ID tokens end, and Google's simulated access token.
+    assertTrue(RefusedSignIn.simulated("Bearer " + rs256 + base64("simulator-signature")));
+    assertTrue(RefusedSignIn.simulated("Bearer ya29.simulator-access-token"));
 
     assertFalse(RefusedSignIn.simulated(null));
     assertFalse(RefusedSignIn.simulated("Basic dXNlcjpwYXNz"));
     assertFalse(RefusedSignIn.simulated("Bearer opaque"));
+    assertFalse(RefusedSignIn.simulated("Bearer ya29.a0AfB"));
     assertFalse(RefusedSignIn.simulated("Bearer a.b."));
     assertFalse(RefusedSignIn.simulated("Bearer " + rs256 + "c2lnbmVk"));
   }

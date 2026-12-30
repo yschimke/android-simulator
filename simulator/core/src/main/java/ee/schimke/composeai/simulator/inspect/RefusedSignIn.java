@@ -5,6 +5,7 @@ import ee.schimke.composeai.simulator.errors.ErrorReport;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Set;
 import java.util.function.Consumer;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -28,6 +29,14 @@ final class RefusedSignIn {
   /** Where the lines go: logcat, but for tests. */
   static volatile Consumer<String> log = message -> Log.w(TAG, message);
 
+  /** The signatures on Google's simulated ID tokens: GmsAuth's own, and GoogleIdTokens'. */
+  private static final Set<String> GOOGLE_SIGNATURES =
+      Set.of(
+          "sim-sig",
+          Base64.getUrlEncoder()
+              .withoutPadding()
+              .encodeToString("simulator-signature".getBytes(StandardCharsets.UTF_8)));
+
   private RefusedSignIn() {}
 
   /** Whether a server's answer of [code] refuses who is asking. */
@@ -40,10 +49,12 @@ final class RefusedSignIn {
     if (authorization == null || !authorization.regionMatches(true, 0, "Bearer ", 0, 7)) {
       return false;
     }
-    String[] parts = authorization.substring(7).trim().split("\\.", -1);
+    String token = authorization.substring(7).trim();
+    // GmsAuth.DEFAULT_ACCESS_TOKEN.
+    if (token.equals("ya29.simulator-access-token")) return true;
+    String[] parts = token.split("\\.", -1);
     if (parts.length != 3) return false;
-    // GmsAuth's token for the device's Google account.
-    if (parts[2].equals("sim-sig")) return true;
+    if (GOOGLE_SIGNATURES.contains(parts[2])) return true;
     // The Firebase Auth emulator's, the simulator's own or Google's.
     if (!parts[2].isEmpty()) return false;
     try {
