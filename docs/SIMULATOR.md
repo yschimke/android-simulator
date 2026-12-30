@@ -243,7 +243,7 @@ What to know of the default:
 
 - `info` and `ready` have `"backend": "aglose"` on it, and no `backend` on Robolectric.
 - **A launch that apksim cannot run** goes to Robolectric, with a line on stderr that says why: another
-  API level than 37, several devices or `--pair`, `--instrument`, an option that is not in
+  API level than 37, several devices but a phone and [its watch](#a-paired-phone-and-watch), `--instrument`, an option that is not in
   the list below, a [scenario](#scenarios) with golden images, a step it lacks or a `waitFor: { screen: … }`,
   or a download that failed. `--backend aglose` refuses such a launch instead.
 - **A command that apksim lacks** fails and says so, with `--backend robolectric` as the way out. `ready`
@@ -7297,6 +7297,13 @@ android-simulator --app phone:notes.apk --app phone:agent.apk \
 itself.
 
 ## A paired phone and watch
+
+On apksim, the default, `--pair <wear.apk>` runs the two apps in an apksim each, joined by the Wearable
+Data Layer of our build: data items, messages, requests, capabilities, channels and "open on phone".
+`--pair-qualifiers`, `"device":"watch"` and the prefixed log lines are as below. It lacks the
+`dataLayer` command and the `datalayer` events, and does not show the phone's notifications on the
+watch: `--backend robolectric` has them. `--project`, `--pair-module`, `--scenario`
+and `--from-snapshot` with a pair run on Robolectric too. What follows is Robolectric's.
 
 `--pair <wear.apk>` runs a Wear OS APK in a second simulator (a round watch display,
 `--pair-qualifiers` to change it) and joins the two with a simulated Wearable Data Layer:

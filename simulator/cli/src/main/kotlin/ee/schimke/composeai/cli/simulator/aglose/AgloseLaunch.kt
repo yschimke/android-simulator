@@ -2,6 +2,7 @@ package ee.schimke.composeai.cli.simulator.aglose
 
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.DwfRuntimeCommand
+import ee.schimke.composeai.cli.simulator.LAUNCH_VALUE_FLAGS
 import ee.schimke.composeai.cli.simulator.LaunchTopology
 import ee.schimke.composeai.cli.simulator.ManifestSignals
 import ee.schimke.composeai.cli.simulator.NamedSnapshots
@@ -27,6 +28,9 @@ internal sealed interface AgloseLaunch {
 
   /** [AgloseBridge] runs, with [bridgeArgs]. */
   data class Aglose(val bridgeArgs: List<String>) : AgloseLaunch
+
+  /** [AglosePair] runs a phone and its watch, each as [Aglose] does one app. */
+  data class Paired(val phone: List<String>, val watch: List<String>) : AgloseLaunch
 
   data class Refused(val message: String) : AgloseLaunch
 
@@ -55,6 +59,26 @@ internal sealed interface AgloseLaunch {
     const val ENV = "ANDROID_SIMULATOR_BACKEND"
     const val BACKEND = "aglose"
     private const val FLAG = "--backend"
+
+    /** The watch's APK, for a phone and a watch that are paired. */
+    private const val PAIR = "--pair"
+
+    /** Options of a `--pair` launch that are its watch's alone. */
+    private val WATCHES = setOf("--watchface", "--dwf-runtime", AgloseBridge.WEAR_RENDERERS)
+
+    /** Those that both devices take. The rest are the phone's, as in the simulator. */
+    private val SHARED =
+      setOf("--control", "--headless", "--window", "--launcher", "--state", "--font-scale") +
+        setOf("--location", "--anr-timeout", "--one-process", "--permissions", "--sdk") +
+        setOf(AgloseAudio.FLAG, AgloseBridge.RELAUNCH, AgloseBridge.SCREEN_READER) +
+        setOf(AgloseBridge.STRICT, AgloseLeaks.DETECT, AgloseBridge.NO_INSPECT) +
+        setOf(AgloseBridge.INSPECT, AgloseFindings.ENABLE, AgloseFindings.IGNORE) +
+        setOf(AgloseFirebase.LIVE, AgloseFirebase.EMULATOR, AgloseBridge.REPLAY)
+
+    /** Those that apksim has for one app only. */
+    private val ALONE =
+      setOf("--scenario", "--from-snapshot", AgloseReload.PROJECT, AgloseReload.LIVE) +
+        setOf(AgloseBridge.PEER, AglosePrivacy.FLAG)
 
     /** A desktop app's launch is [AgloseDesktop]'s; one that it left alone is not for apksim. */
     private const val DESKTOP = "--desktop"
@@ -121,9 +145,9 @@ internal sealed interface AgloseLaunch {
         return Refused("$ours is only for $FLAG $BACKEND")
       }
       return try {
-        val bridgeArgs =
+        val bridgeArgsOf = { of: List<String> ->
           bridgeArgs(
-            args,
+            of,
             formFactorOf,
             isFormatFace,
             faceRuntime,
@@ -144,12 +168,18 @@ internal sealed interface AgloseLaunch {
               build(it)
             },
           )
+        }
+        val launch =
+          if (PAIR in args) {
+            val (phone, watch) = paired(args)
+            Paired(bridgeArgsOf(phone), bridgeArgsOf(watch))
+          } else Aglose(bridgeArgsOf(args))
         unavailable()?.let { throw Unsupported(it) }
         if (named.isEmpty()) {
           scenario()?.let { throw Unsupported(it) }
           install()?.let { throw Unsupported(it) }
         }
-        Aglose(bridgeArgs)
+        launch
       } catch (e: NotBuilt) {
         // Nor would the simulator have an APK to run.
         Refused(e.message!!)
@@ -159,6 +189,39 @@ internal sealed interface AgloseLaunch {
         } else if (e is NoApp && fromEnv == null) Simulator()
         else Simulator("runs on Robolectric, not apksim: ${e.message}")
       }
+    }
+
+    /**
+     * The options of a `--pair` launch as each device's own: the phone's are the launch's, and the
+     * watch takes those of [SHARED] with it.
+     */
+    private fun paired(args: List<String>): Pair<List<String>, List<String>> {
+      val phone = mutableListOf<String>()
+      val watch = mutableListOf<String>()
+      var i = 0
+      while (i < args.size) {
+        val arg = args[i++]
+        val flag = arg.substringBefore('=')
+        if (flag in ALONE) throw Unsupported("apksim has no $flag with $PAIR")
+        val option =
+          if (arg in LAUNCH_VALUE_FLAGS) listOfNotNull(arg, args.getOrNull(i++)) else listOf(arg)
+        val value = if ('=' in arg) arg.substringAfter('=') else option.last()
+        when {
+          flag == PAIR -> watch += value
+          flag == "$PAIR-qualifiers" -> watch += listOf("--qualifiers", value)
+          flag in WATCHES -> watch += option
+          // A watch is on its phone's network over Bluetooth, which apksim has as Wi-Fi.
+          flag == "--network" -> {
+            phone += option
+            watch += listOf(flag, if (value == "offline") value else "wifi")
+          }
+          else -> {
+            phone += option
+            if (flag in SHARED) watch += option
+          }
+        }
+      }
+      return phone to watch + listOf("--form-factor", ApkFormFactor.WEAR.id)
     }
 
     fun install(env: (String) -> String?): String? =

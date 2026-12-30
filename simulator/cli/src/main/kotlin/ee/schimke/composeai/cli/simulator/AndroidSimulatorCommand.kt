@@ -5,6 +5,7 @@ import ee.schimke.composeai.cli.HostNativesProvision
 import ee.schimke.composeai.cli.simulator.aglose.AgloseBridge
 import ee.schimke.composeai.cli.simulator.aglose.AgloseDesktop
 import ee.schimke.composeai.cli.simulator.aglose.AgloseLaunch
+import ee.schimke.composeai.cli.simulator.aglose.AglosePair
 import ee.schimke.composeai.cli.simulator.aglose.AgloseScenario
 import ee.schimke.composeai.cli.simulator.aglose.AgloseSnapshots
 import ee.schimke.composeai.cli.simulator.browser.BrowserBroker
@@ -284,6 +285,13 @@ class AndroidSimulatorCommand(
           return AgloseBridge.main(launch.bridgeArgs)
         }
         aglose = launch.bridgeArgs
+      }
+      is AgloseLaunch.Paired -> {
+        startServices(
+          args.flagValue("--report-dir")?.let { File(it).absoluteFile },
+          "--verbose" in args || "-v" in args,
+        )
+        exitProcess(runCatching { AglosePair.run(launch) }.getOrElse { fail(it.message ?: "$it") })
       }
       is AgloseLaunch.Refused -> fail(launch.message)
       is AgloseLaunch.Simulator -> launch.note?.let { System.err.println("android-simulator: $it") }

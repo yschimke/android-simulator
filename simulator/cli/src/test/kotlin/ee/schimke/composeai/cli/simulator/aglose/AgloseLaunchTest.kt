@@ -194,7 +194,7 @@ val AgloseLaunchTest by testSuite {
         assertEquals(AgloseLaunch.Simulator(), of("a.apk", "--desktop"))
         assertContains(
           note(of("a.apk", "--pair", "w.apk", "--backend", "watch=apksim")),
-          "no --pair",
+          "one device, not watch=apksim",
         )
         assertContains(note(of("a.apk", installed = "no network")), "no network")
         assertContains(note(of("a.apk", scenario = "it uses `pcap`")), "`pcap`")
@@ -569,10 +569,32 @@ val AgloseLaunchTest by testSuite {
         assertTrue("--car" in bridge("a.apk", form = ApkFormFactor.CAR, traits = cars))
       }
 
+      test("a phone and its watch each have their own options") {
+        val args =
+          arrayOf("a.apk", "--pair", "w.apk", "--control", "stdio", "--launcher") +
+            arrayOf("--network", "cellular", "--qualifiers", "w360dp-h640dp-xhdpi") +
+            arrayOf("--pair-qualifiers", "w192dp-h192dp-round-watch-xhdpi", "--font-scale", "1.3")
+        val pair = assertIs<AgloseLaunch.Paired>(of(*args))
+        assertEquals("a.apk", pair.phone.first())
+        assertEquals("w.apk", pair.watch.first())
+        for (both in listOf(pair.phone, pair.watch)) {
+          assertTrue(both.containsAll(listOf("--launcher", "--font-scale", "1.3")), "$both")
+          assertTrue("--pair" !in both && "w.apk" !in both.drop(1), "$both")
+        }
+        assertTrue("360x640@2.0" in pair.phone && "192x192@2.0" in pair.watch, "$pair")
+        assertTrue(pair.watch.containsAll(listOf("--device-kind", "watch")), "$pair")
+        assertTrue("--cellular" in pair.phone && "--cellular" !in pair.watch, "$pair")
+        val offline =
+          assertIs<AgloseLaunch.Paired>(of(*args.take(5).toTypedArray(), "--network=offline"))
+        assertTrue("--wifi" in offline.phone && "--wifi" in offline.watch, "$offline")
+      }
+
       test("the flag refuses what apksim cannot do, by name") {
         fun refused(vararg args: String, form: ApkFormFactor = ApkFormFactor.PHONE) =
           assertIs<AgloseLaunch.Refused>(of(*args, "--backend", "aglose", form = form)).message
-        assertContains(refused("a.apk", "--pair", "w.apk"), "--pair")
+        for (one in listOf("--scenario", "--project", "--from-snapshot")) {
+          assertContains(refused("a.apk", "--pair", "w.apk", one, "x"), "no $one with --pair")
+        }
         assertContains(refused("a.apk", "--sdk", "36"), "API 37, not 36")
         assertContains(refused("a.apk", "b.apk"), "one APK")
         assertContains(refused("a.simapp"), "a.simapp")

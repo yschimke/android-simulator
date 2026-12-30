@@ -10,6 +10,7 @@ import ee.schimke.composeai.cli.simulator.flagValuesAll
 import ee.schimke.composeai.io.composeAiCacheDir
 import ee.schimke.composeai.simulator.Findings
 import ee.schimke.composeai.simulator.scenario.ScenarioPhoneSteps
+import java.awt.GraphicsEnvironment
 import java.awt.Rectangle
 import java.io.BufferedReader
 import java.io.File
@@ -1238,7 +1239,10 @@ internal class AgloseBridge(
           // A phone has cameras in the simulator too. A watch and a television have none.
           (if (watchOrTv) emptyList() else listOf("--camera", "fake"))
       value("--debug")?.let { System.err.println("aglose-bridge: JDWP on 127.0.0.1:$it") }
-      val window = "--window" in rest
+      // As the simulator: with no display the app runs without its window.
+      val window = "--window" in rest && !GraphicsEnvironment.isHeadless()
+      if ("--window" in rest && !window)
+        System.err.println("aglose-bridge: no display; running headless")
       val frames =
         value("--frames")?.let(::File)
           ?: if (window) Files.createTempFile("aglose-frames-", "").toFile() else null
