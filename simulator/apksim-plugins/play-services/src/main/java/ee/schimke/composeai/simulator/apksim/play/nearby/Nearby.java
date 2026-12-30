@@ -5,6 +5,7 @@ import android.content.ComponentName;
 import android.os.IBinder;
 import dev.apksim.plugin.PluginContext;
 import ee.schimke.composeai.simulator.apksim.play.gms.GmsPackages;
+import ee.schimke.composeai.simulator.apksim.play.gms.PlayServices;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -47,8 +48,8 @@ public final class Nearby {
     Application app = context.application();
     reset();
     GmsPackages.install(app, COMPONENT, ACTION);
-    context.addBoundService(COMPONENT, i -> i != null && ACTION.equals(i.getAction()), i -> new NearbyConnections(app));
-    context.addCommand("nearby", Nearby::command);
+    PlayServices.serve("nearby", COMPONENT, i -> i != null && ACTION.equals(i.getAction()), i -> new NearbyConnections(app));
+    PlayServices.command("nearby", Nearby::command);
   }
 
   /** The app and its listeners are gone, or go. */

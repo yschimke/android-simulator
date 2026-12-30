@@ -102,6 +102,34 @@ val apksimPlugins =
     isTransitive = false
   }
 
+/** The simulator's own control panels, which [panelSpecs] has the descriptions of. */
+val panelSpecClasses =
+  configurations.create("panelSpecClasses") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+    isTransitive = false
+  }
+
+interface JarContents {
+  @get:Inject val archives: ArchiveOperations
+}
+
+// What each control panel offers (`...ControlsSpec`, which needs no Android), for the panels of an
+// app on the aglose backend: the CLI has nothing else of these modules on its classpath.
+val panelSpecs =
+  tasks.register<Jar>("panelSpecs") {
+    val archives = objects.newInstance<JarContents>().archives
+    archiveBaseName = "simulator-panel-specs"
+    from(panelSpecClasses.elements.map { jars -> jars.map { archives.zipTree(it) } }) {
+      include("**/*ControlsSpec.class", "**/*ControlsSpec\$*.class")
+      include("**/plugin/ControlSpec.class", "**/plugin/ControlSpec\$*.class")
+      include("**/plugin/ControlPanelSpec.class", "**/BuiltInControlPanels.class")
+      include("**/SimulatorLocations.class", "**/SimulatorLocations\$*.class")
+      include("**/genai/ModelStatus.class")
+      includeEmptyDirs = false
+    }
+  }
+
 // The desktop's 3D device view renderer and Filament's Java classes, as `lib-filament/`: loaded in
 // a class loader of their own (FilamentDeviceView), never on the CLI's classpath. Kotlin's
 // standard library and the bodies come from the CLI's own `lib/`.
@@ -163,6 +191,14 @@ dependencies {
   // The screen of an app on the aglose backend as video, for the service's viewers.
   implementation(project(":simulator-screen-video"))
   implementation(libs.json.org)
+  implementation(files(panelSpecs))
+  for (panel in
+    listOf("plugin-api", "core", "car", "glasses", "mobile", "xr") +
+      listOf("gms-ads", "gms-auth", "gms-cast", "gms-home", "gms-location", "gms-maps") +
+      listOf("gms-nearby", "gms-pay", "gms-scanner", "gms-utilities", "mlkit-genai") +
+      listOf("play-billing", "play-core")) {
+    panelSpecClasses(project(":simulator-$panel"))
+  }
 
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.kotlinx.coroutines.core)

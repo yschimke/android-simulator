@@ -9,6 +9,7 @@ import android.content.pm.ServiceInfo;
 import dev.apksim.plugin.PluginContext;
 import ee.schimke.composeai.simulator.LaunchState;
 import ee.schimke.composeai.simulator.apksim.play.gms.GmsPackages;
+import ee.schimke.composeai.simulator.apksim.play.gms.PlayServices;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -57,8 +58,8 @@ public final class AiCore {
     model.setListener(AiCore::say);
     ComponentName service = new ComponentName(PACKAGE, SERVICE);
     context.addPackage(aiCore(app), List.of(), List.of(resolved(app)));
-    context.addBoundService(service, intent -> intent != null && service.equals(intent.getComponent()), intent -> new AiCoreService.Provider());
-    context.addCommand("genai", AiCore::command);
+    PlayServices.serve("genai", service, intent -> intent != null && service.equals(intent.getComponent()), intent -> new AiCoreService.Provider());
+    PlayServices.command("genai", AiCore::command);
   }
 
   public static void reset() {

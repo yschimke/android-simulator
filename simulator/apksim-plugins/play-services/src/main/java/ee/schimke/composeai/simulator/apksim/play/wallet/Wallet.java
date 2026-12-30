@@ -86,7 +86,7 @@ public final class Wallet {
     // By which PayClient.getProductName says Google Wallet.
     GmsPackages.installActivity(app, "com.google.android.gms.pay.WalletBrand", "com.google.android.gms.pay.brand.WALLET");
     ModuleLoader.offer(app, "com.google.android.gms.wallet_dynamite");
-    context.addCommand("pay", Wallet::command);
+    PlayServices.command("pay", Wallet::command);
     context.addActivityResultHandler(Screens::start);
   }
 
@@ -97,7 +97,7 @@ public final class Wallet {
   private static void service(Application app, String action, String name, Supplier<Binder> binder) {
     ComponentName component = new ComponentName(GmsPackages.GMS, name);
     GmsPackages.install(app, component, action);
-    PlayServices.context().addBoundService(component, i -> i != null && action.equals(i.getAction()), i -> binder.get());
+    PlayServices.serve("pay", component, i -> i != null && action.equals(i.getAction()), i -> binder.get());
   }
 
   static PendingIntent screen(Screens.Screen screen) {

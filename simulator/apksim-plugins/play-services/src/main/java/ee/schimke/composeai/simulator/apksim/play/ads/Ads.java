@@ -59,7 +59,7 @@ public final class Ads {
     }
     GmsPackages.install(app, new ComponentName(GmsPackages.GMS, "com.google.android.gms.ads.apksim.NoService"), "ee.schimke.composeai.simulator.ads.NONE");
     ModuleLoader.offer(app, "com.google.android.gms.ads.dynamite");
-    context.addCommand("ads", Ads::command);
+    PlayServices.command("ads", Ads::command);
   }
 
   static void initialized() {

@@ -456,6 +456,90 @@ val AgloseBridgeTest by testSuite {
         assertEquals("device 400x800@2.0", app.sent.last())
       }
 
+      test("the control panels show what the app's services say, and set it") {
+        withGoogle.start(fresh = true)
+        val app = google.last()
+        fun state(used: String, billing: String) {
+          app.answers["billing"] = billing
+          app.answers["state"] =
+            """{"used":[$used],"answers":{"billing":"$billing","update":"available=none flow=accept download=auto"}}"""
+        }
+        app.failures["widget info"] = "the device has no app widgets"
+        app.failures["glasses info"] = "no glasses are connected"
+        app.failures["xr info"] = "no headset"
+        app.answers["location"] = "51.5074, -0.1278"
+        state("", "available=on purchase=buy products=[x ${'$'}1.99] purchases=[]")
+        fun panels() =
+          googleResult("""{"cmd":"controls"}""").getValue("panels").jsonArray.associate {
+            it.jsonObject.getValue("id").jsonPrimitive.content to it.jsonObject
+          }
+
+        val panels = panels()
+        assertEquals(setOf("location", "play-billing", "play-core"), panels.keys)
+        val billing = panels.getValue("play-billing")
+        assertEquals("false", billing["active"].toString())
+        assertEquals(
+          """{"available":true,"outcome":"ok","products":"x ${'$'}1.99","purchases":"0 (0 pending, 0 acknowledged)"}""",
+          billing["values"].toString(),
+        )
+        // What apksim has nothing for is not offered.
+        assertFalse("countryCode" in billing["controls"].toString())
+        assertFalse("item_unavailable" in billing["controls"].toString())
+
+        state("\"billing\"", "available=off purchase=pending products=any purchases=[]")
+        val set =
+          googleResult(
+            """{"cmd":"controls","op":"set","panel":"play-billing","values":{"available":false,"outcome":"pending"}}""",
+          )
+        assertTrue("billing available off" in app.played)
+        assertTrue("billing purchase pending" in app.played)
+        assertEquals("true", set.getValue("panel").jsonObject["active"].toString())
+
+        // An update has a version, and what no answer tells is what was chosen.
+        app.answers["update"] = "available=none flow=accept download=auto"
+        val core =
+          googleResult(
+            """{"cmd":"controls","op":"set","panel":"play-core","key":"priority","value":4}""",
+          )
+        assertTrue("update available 2100000 priority=4" in app.played, "${app.played}")
+        assertContains(core.toString(), "\"priority\":4")
+
+        app.sent.clear()
+        googleResult(
+          """{"cmd":"controls","op":"set","panel":"location","key":"place","value":"Tokyo"}""",
+        )
+        assertTrue("location 35.6762 139.6503" in app.sent, "${app.sent}")
+        // Those this device does not have are asked for once.
+        assertFalse("glasses info" in app.sent)
+
+        for ((request, why) in
+          listOf(
+            """"panel":"gms-pay","key":"outcome","value":"ok"""" to "no panel gms-pay",
+            """"panel":"location","key":"speed","value":1""" to "no control speed",
+            """"panel":"location","key":"lat","value":200""" to "lat must be in",
+            """"panel":"play-billing","key":"products","value":"x"""" to "read-only",
+            """"panel":"location"""" to "`key` is required",
+          )) {
+          assertContains(googleError("""{"cmd":"controls","op":"set",$request}"""), why)
+        }
+      }
+
+      test("a control panel that changes by itself is an event, once a client has the panels") {
+        bridge.start(fresh = true)
+        val app = apps.last().first
+        app.answers["location"] = "1.0, 2.0"
+        for (line in listOf("widget info", "glasses info", "xr info")) app.failures[line] = "none"
+        fun events() = lines().filter { it["event"]?.jsonPrimitive?.content == "controls" }
+
+        Thread.sleep(AgloseControls.EVERY_MS)
+        assertFalse("location" in app.sent)
+        fields("""{"cmd":"controls"}""")
+        assertTrue(events().isEmpty())
+        app.answers["location"] = "35.6762, 139.6503"
+        eventually("an event") { events().isNotEmpty() }
+        assertContains(events().single()["panel"].toString(), "Tokyo")
+      }
+
       test("a location is checked, set and read back, and a stopped route stays where it was") {
         bridge.start(fresh = false)
         val app = apps.single().first
@@ -2692,7 +2776,16 @@ private class AgloseBridgeFakeApp(override val pid: Long) : AgloseApp {
   val shells = CopyOnWriteArrayList<List<String>>()
   val shellAnswers = mutableMapOf<String, String>()
 
+  /** The lines that were for our Play services plugin, which are in [sent] without its name. */
+  val played = CopyOnWriteArrayList<String>()
+
   override fun command(line: String): String {
+    val own = line.removePrefix("plugin play-services ")
+    if (own != line) played += own
+    return answer(own)
+  }
+
+  private fun answer(line: String): String {
     sent += line
     onCommand(line)?.let {
       return it

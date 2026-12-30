@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import ee.schimke.composeai.cli.simulator.aglose.AgloseGoogle.Companion.play
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -120,7 +121,8 @@ internal class AgloseGmsLocation(private val app: () -> AgloseApp) {
   private fun fix(status: String = act("gms-location")): Pair<String, String>? =
     FIX.find(status)?.destructured?.let { (lat, lng) -> lat to lng }
 
-  private fun act(line: String): String = app().command(line)
+  private fun act(line: String): String =
+    if (line.startsWith("gms-location")) app().play(line) else app().command(line)
 
   private fun number(request: JsonObject, field: String): Double? =
     request[field]?.let {

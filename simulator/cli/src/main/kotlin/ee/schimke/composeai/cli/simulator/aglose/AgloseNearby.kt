@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import ee.schimke.composeai.cli.simulator.aglose.AgloseGoogle.Companion.play
 import java.util.Base64
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -132,7 +133,7 @@ internal class AgloseNearby(private val app: () -> AgloseApp) {
     return value
   }
 
-  private fun act(line: String): String = app().command(line)
+  private fun act(line: String): String = app().play(line)
 
   companion object {
     private val TEXTS = listOf("utf8", "text", "data")

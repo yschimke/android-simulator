@@ -110,6 +110,8 @@ internal class AgloseBridge(
   hasMicrophone: Boolean = false,
   /** Whether the app has our `host` plugin, whose lines [AgloseHost.heard] reads. */
   private val hostEvents: Boolean = false,
+  /** What kind of device it is, for its control panels. */
+  private val panels: AgloseControls.Device = AgloseControls.Device(car = car),
 ) {
   /** What was launched: the app, or the device when several are installed on it. */
   private lateinit var launched: AgloseApp
@@ -172,6 +174,13 @@ internal class AgloseBridge(
   private val entries = AgloseLogEntries {
     errors.logged(it)
     findings.logged(it)
+  }
+
+  /** Follows the control panels, once a client has asked for them. */
+  private val panelWatcher by lazy {
+    thread(isDaemon = true, name = "aglose-controls") {
+      between(AgloseControls.EVERY_MS, "controls", controls::watching) { controls.look() }
+    }
   }
 
   /** Judges each screen the app comes to, between requests, once a rule asks for it. */
@@ -296,6 +305,7 @@ internal class AgloseBridge(
     val waits = activity && holds && state.isNotEmpty()
     launched = started(fresh, activity && !waits, more)
     google.started()
+    controls.started()
     privacy.started(fresh)
     size?.let(app::command)
     audio.started()
@@ -500,6 +510,7 @@ internal class AgloseBridge(
       in AgloseSurfaces.FIELDS -> surfaces.handle(cmd, request)
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
       in AgloseGenAi.FIELDS -> model.handle(request)
+      in AgloseControls.FIELDS -> controls.handle(request).also { panelWatcher }
       in AgloseHttp.FIELDS -> read(others.current(request)).http.handle(request)
       in AgloseFiles.FIELDS -> files.handle(request)
       in AglosePrivacy.FIELDS -> privacy.handle(request)
@@ -588,6 +599,7 @@ internal class AgloseBridge(
   private val lifecycle =
     AgloseLifecycle(stopProcess = { restart(keepData = true, activity = false) }) { app }
   private val screen = AgloseScreen()
+  private val controls = AgloseControls(panels, playServices, ::handle, ::emit) { app }
   private val touch = AgloseTouch()
   private val configured = AgloseState(::handle)
 
@@ -1022,6 +1034,7 @@ internal class AgloseBridge(
         AgloseSurfaces.FIELDS +
         AgloseGoogle.FIELDS +
         AgloseGenAi.FIELDS +
+        AgloseControls.FIELDS +
         AgloseHttp.FIELDS +
         AgloseFiles.FIELDS +
         AglosePrivacy.FIELDS +
@@ -1298,6 +1311,12 @@ internal class AgloseBridge(
           activity = value("--activity"),
           holds = CAR !in rest && "--watchface" !in rest && "--launcher" !in rest,
           hostEvents = AgloseHost.FLAG in rest,
+          panels =
+            AgloseControls.Device(
+              watch = value(KIND) == "watch" || value("--device") in setOf("wear", "watch"),
+              tv = value(KIND) == "tv" || value("--device") == "tv",
+              car = CAR in rest || value("--device") == "auto",
+            ),
           soundMode = sound,
           soundIsNative = soundIsNative,
           hasMicrophone = microphone,

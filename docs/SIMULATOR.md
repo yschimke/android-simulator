@@ -248,9 +248,16 @@ What to know of the default:
   or a download that failed. `--backend aglose` refuses such a launch instead.
 - **A command that apksim lacks** fails and says so, with `--backend robolectric` as the way out. `ready`
   lists the ones it has. These are not there: `appSettings`, `appfunctions`, `assistant`, `bindService`,
-  `capture`, `controls`, `data`, `displayList`, `displays`, `downloads`, `inspector`,
+  `capture`, `data`, `displayList`, `displays`, `downloads`, `inspector`,
   `navigation`, `networkSecurity`, `palm`, `pcap`, `playServices`, `roles`, `serviceStubs`, `shortcut`,
   `shortcuts`, `speech`, `splash`, `split`, `tilt`, `unbindService`, `usb`, `webview`, `wifi`, `zoom`.
+- **The [control panels](#control-panels) are there with what apksim can do**: `controls` lists the
+  same panels as the simulator's own, less the controls that apksim has nothing for (a display name in
+  `gms-auth`, a map's tilt). `location` is on every device, `widgets` for an app that has some, `whs` on a
+  watch, `tv-remote`, `car`, `glasses` and `xr` on theirs, and one for each Google service that the Play
+  services plugin answers. Firebase, Health Connect, complications, watch faces, Wear widgets, other
+  plugins' and an app's own panels are not there. Once a client has listed them they are read every second, so a
+  value that changes in the app is an event up to a second later.
 - **The first launch downloads** apksim's build, about 420 MB (350 on a Mac), once for a machine and each version.
   `android-simulator aglose-bridge --install` does it ahead of time; a fresh CI runner needs it in its
   cache (`~/.cache/composeai/simulator/aglose-apksim`), as the [install action](TESTING.md) does.

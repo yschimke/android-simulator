@@ -4,6 +4,7 @@ import android.app.Application;
 import android.content.ComponentName;
 import dev.apksim.plugin.PluginContext;
 import ee.schimke.composeai.simulator.apksim.play.gms.GmsPackages;
+import ee.schimke.composeai.simulator.apksim.play.gms.PlayServices;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,7 +25,7 @@ public final class Maps {
       surfaces.clear();
     }
     GmsPackages.install(app, new ComponentName(GmsPackages.GMS, "com.google.android.gms.maps.apksim.NoService"), "ee.schimke.composeai.simulator.maps.NONE");
-    context.addCommand("map", Maps::command);
+    PlayServices.command("map", Maps::command);
   }
 
   static void shown(MapSurface surface, boolean shown) {

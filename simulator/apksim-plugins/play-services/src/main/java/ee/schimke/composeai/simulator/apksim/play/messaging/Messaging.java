@@ -16,6 +16,7 @@ import dev.apksim.plugin.CommandHandler;
 import dev.apksim.plugin.PluginContext;
 import ee.schimke.composeai.simulator.apksim.play.gms.GmsBinder;
 import ee.schimke.composeai.simulator.apksim.play.gms.GmsPackages;
+import ee.schimke.composeai.simulator.apksim.play.gms.PlayServices;
 import ee.schimke.composeai.simulator.apksim.play.gms.SafeParcels;
 import java.security.SecureRandom;
 import java.util.Arrays;
@@ -62,7 +63,7 @@ public final class Messaging {
         i -> new Messenger(new Handler(Looper.getMainLooper(), m -> answer(app, m))).getBinder());
     context.addBoundService(
         CLIENT, i -> i != null && ACTION_CLIENT.equals(i.getAction()), i -> new Service());
-    context.addCommand("fcm", new CommandHandler() {
+    PlayServices.command("fcm", new CommandHandler() {
       @Override
       public String run(String[] args) {
         return FcmMessages.command(app, String.join(" ", Arrays.copyOfRange(args, 1, args.length)));

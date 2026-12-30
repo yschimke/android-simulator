@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import ee.schimke.composeai.cli.simulator.aglose.AgloseGoogle.Companion.play
 import java.net.URLEncoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -63,7 +64,7 @@ internal class AgloseCredentials(private val app: () -> AgloseApp) {
 
   private fun word(text: String) = URLEncoder.encode(text, Charsets.UTF_8)
 
-  private fun act(line: String): String = app().command(line)
+  private fun act(line: String): String = app().play(line)
 
   companion object {
     val FIELDS = setOf("policy", "answer", "save", "forget")

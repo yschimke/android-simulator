@@ -80,8 +80,8 @@ public final class Home {
     service(app, "com.google.android.gms.home.service.START", "com.google.android.gms.home.service.HomeService", () -> new MatterService(app));
     service(app, "com.google.android.gms.threadnetwork.service.START", "com.google.android.gms.threadnetwork.service.ThreadNetworkService", ThreadService::new);
     ModuleLoader.offer(app, GoogleCertificates.MODULE);
-    context.addCommand("matter", Home::matter);
-    context.addCommand("thread", ThreadNetworks::command);
+    PlayServices.command("matter", Home::matter);
+    PlayServices.command("thread", ThreadNetworks::command);
     context.addActivityResultHandler(Screens::start);
   }
 
@@ -93,7 +93,7 @@ public final class Home {
   private static void service(Application app, String action, String name, Supplier<Binder> binder) {
     ComponentName component = new ComponentName(GmsPackages.GMS, name);
     GmsPackages.install(app, component, action);
-    PlayServices.context().addBoundService(component, i -> i != null && action.equals(i.getAction()), i -> binder.get());
+    PlayServices.serve("matter", component, i -> i != null && action.equals(i.getAction()), i -> binder.get());
   }
 
   static PendingIntent screen(Screens.Screen screen) {

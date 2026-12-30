@@ -26,29 +26,29 @@ public final class PlayStore {
     updates = new AppUpdates(app);
     reviews = new Reviews(app);
     integrity = new Integrity(app);
-    service(app, "com.google.android.finsky.billing.iab.InAppBillingService",
+    service(app, "billing", "com.google.android.finsky.billing.iab.InAppBillingService",
         "com.android.vending.billing.InAppBillingService.BIND", BillingService::new);
-    service(app, "com.google.android.finsky.installservice.DevTriggeredUpdateService",
+    service(app, "update", "com.google.android.finsky.installservice.DevTriggeredUpdateService",
         "com.google.android.play.core.install.BIND_UPDATE_SERVICE", AppUpdates.Service::new);
-    service(app, "com.google.android.finsky.inappreviewservice.InAppReviewService",
+    service(app, "review", "com.google.android.finsky.inappreviewservice.InAppReviewService",
         "com.google.android.finsky.BIND_IN_APP_REVIEW_SERVICE", Reviews.Service::new);
-    service(app, "com.google.android.finsky.integrityservice.IntegrityService",
+    service(app, "integrity", "com.google.android.finsky.integrityservice.IntegrityService",
         "com.google.android.play.core.integrityservice.BIND_INTEGRITY_SERVICE", Integrity.Classic::new);
-    service(app, "com.google.android.finsky.expressintegrityservice.ExpressIntegrityService",
+    service(app, "integrity", "com.google.android.finsky.expressintegrityservice.ExpressIntegrityService",
         "com.google.android.play.core.expressintegrityservice.BIND_EXPRESS_INTEGRITY_SERVICE", Integrity.Standard::new);
     context.addActivityResultHandler((from, intent, answer) -> billing.start(from, intent, answer)
         || updates.start(from, intent, answer) || reviews.start(from, intent, answer)
         || integrity.start(from, intent, answer));
-    context.addCommand("billing", args -> billing.command(args));
-    context.addCommand("update", args -> updates.command(args));
-    context.addCommand("review", args -> reviews.command(args));
-    context.addCommand("integrity", args -> integrity.command(args));
+    PlayServices.command("billing", args -> billing.command(args));
+    PlayServices.command("update", args -> updates.command(args));
+    PlayServices.command("review", args -> reviews.command(args));
+    PlayServices.command("integrity", args -> integrity.command(args));
   }
 
-  private static void service(Application app, String name, String action, Supplier<GmsBinder> answers) {
+  private static void service(Application app, String part, String name, String action, Supplier<GmsBinder> answers) {
     ComponentName service = new ComponentName(GmsPackages.PLAY_STORE, name);
     GmsPackages.install(app, service, action);
-    PlayServices.context().addBoundService(service, i -> i != null && action.equals(i.getAction()), i -> answers.get());
+    PlayServices.serve(part, service, i -> i != null && action.equals(i.getAction()), i -> answers.get());
   }
 
   // Of the app as it is: a client keeps its binder from one test to the next.

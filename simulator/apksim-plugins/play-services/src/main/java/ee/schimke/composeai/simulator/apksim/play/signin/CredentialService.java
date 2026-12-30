@@ -22,6 +22,7 @@ import android.os.Bundle;
 import android.os.ICancellationSignal;
 import android.os.RemoteException;
 import dev.apksim.plugin.PluginContext;
+import ee.schimke.composeai.simulator.apksim.play.gms.PlayServices;
 import ee.schimke.composeai.simulator.apksim.play.signin.GoogleAccounts.Account;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -112,6 +113,7 @@ final class CredentialService extends ICredentialManager.Default {
 
   /** The screen that offers what the request asks for, null when there is nothing. */
   private PendingIntent chooser(GetCredentialRequest request, IGetCredentialCallback callback) {
+    PlayServices.used("google");
     List<Account> offered = new ArrayList<>();
     String client = null;
     String nonce = null;

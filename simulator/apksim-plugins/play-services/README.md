@@ -20,6 +20,12 @@ prices, ads and cards are made up.
 | `home` | Matter and Thread | `matter`, `thread` |
 | `genai` | AICore, for ML Kit's GenAI Prompt and Agent APIs | `genai` |
 
+Each command answers as `plugin play-services COMMAND [ARGS...]`, the form that apksim gives a plugin's commands
+([aglose/apksim#1610](https://github.com/aglose/apksim/pull/1610)), and still by its bare name, which is what
+`adb shell apksim` and a test have. `plugin play-services state` is all of them at once, in a line of JSON: what each
+command answers without arguments (`answers`) and the parts the app has asked something of (`used`). The
+`controls` command of `aglose-bridge` makes its control panels from it.
+
 [SERVICES.md](SERVICES.md) has each part in detail: its commands, what was guessed and what is not there. The
 Wearable Data Layer is apksim's own (`--experimental-gms-wearable`), which `aglose-bridge` passes beside this.
 

@@ -47,7 +47,7 @@ public final class FusedLocation {
         COMPONENT,
         i -> i != null && (ACTION_START.equals(i.getAction()) || COMPONENT.equals(i.getComponent())),
         i -> new LocationService(app));
-    context.addCommand("gms-location", a -> LocationCommand.run(app, a));
+    PlayServices.command("gms-location", a -> LocationCommand.run(app, a));
 
     context.addLocationObserver(loc -> {
       Location fix = null;

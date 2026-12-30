@@ -47,7 +47,7 @@ public final class Cast {
     service(app, "com.google.android.gms.cast.service.BIND_CAST_DEVICE_CONTROLLER_SERVICE", "com.google.android.gms.cast.service.CastService",
         () -> new CastController(app, null));
     ModuleLoader.offer(app, "com.google.android.gms.cast.framework.dynamite");
-    context.addCommand("cast", Cast::command);
+    PlayServices.command("cast", Cast::command);
   }
 
   /** The app and its clients are gone, or go: nothing more is sent to them. */
@@ -59,7 +59,7 @@ public final class Cast {
   private static void service(Application app, String action, String name, Supplier<IBinder> binder) {
     ComponentName component = new ComponentName(GmsPackages.GMS, name);
     GmsPackages.install(app, component, action);
-    PlayServices.context().addBoundService(component, i -> i != null && action.equals(i.getAction()), i -> binder.get());
+    PlayServices.serve("cast", component, i -> i != null && action.equals(i.getAction()), i -> binder.get());
   }
 
   private static CastReceiver add(String name) {

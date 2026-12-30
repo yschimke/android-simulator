@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import ee.schimke.composeai.cli.simulator.aglose.AgloseGoogle.Companion.play
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -173,7 +174,7 @@ internal class AgloseHome(private val app: () -> AgloseApp) {
     return value
   }
 
-  private fun act(line: String): String = app().command(line)
+  private fun act(line: String): String = app().play(line)
 
   companion object {
     private val OUTCOMES = listOf("commissionOutcome", "outcome", "value")

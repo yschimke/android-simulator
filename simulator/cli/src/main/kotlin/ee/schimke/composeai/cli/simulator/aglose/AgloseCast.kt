@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import ee.schimke.composeai.cli.simulator.aglose.AgloseGoogle.Companion.play
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -117,7 +118,7 @@ internal class AgloseCast(private val app: () -> AgloseApp) {
     return value
   }
 
-  private fun act(line: String): String = app().command(line)
+  private fun act(line: String): String = app().play(line)
 
   companion object {
     /** The receiver's name, as the simulator's own command takes it. */

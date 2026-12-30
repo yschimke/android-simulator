@@ -44,9 +44,9 @@ public final class SignIn {
     service(app, "identity.service.credentialsaving.", "CredentialSavingService", SignInServices.Saving::new);
     RestoreKeys.install(app);
     GmsPackages.install(app, RESTORE, RESTORE_ACTION);
-    context.addBoundService(RESTORE, i -> i != null && RESTORE_ACTION.equals(i.getAction()), i -> new RestoreKeys());
+    PlayServices.serve("google restore-key", RESTORE, i -> i != null && RESTORE_ACTION.equals(i.getAction()), i -> new RestoreKeys());
     CredentialService.install(context);
-    context.addCommand("google", args -> AccountChooser.command(app, args));
+    PlayServices.command("google", args -> AccountChooser.command(app, args));
     context.addActivityResultHandler((from, intent, answer) -> start(app, from, intent, answer));
   }
 
@@ -64,7 +64,7 @@ public final class SignIn {
     String action = "com.google.android.gms.auth.api." + service + "START";
     ComponentName component = new ComponentName(GmsPackages.GMS, "com.google.android.gms.auth.api." + name);
     GmsPackages.install(app, component, action);
-    PlayServices.context().addBoundService(component, i -> i != null && action.equals(i.getAction()), i -> binder.get());
+    PlayServices.serve("google", component, i -> i != null && action.equals(i.getAction()), i -> binder.get());
   }
 
   /** A PendingIntent that shows {@code screen} when the app starts it. */

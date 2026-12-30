@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import ee.schimke.composeai.cli.simulator.aglose.AgloseGoogle.Companion.play
 import java.io.File
 import java.util.Base64
 import kotlinx.serialization.json.Json
@@ -23,7 +24,7 @@ internal class AgloseGenAi(
     }
     val command = JsonObject(request - setOf("cmd", "id", "device")).toString()
     val encoded = Base64.getEncoder().encodeToString(command.encodeToByteArray())
-    return Json.parseToJsonElement(app().command("genai $encoded")).jsonObject
+    return Json.parseToJsonElement(app().play("genai $encoded")).jsonObject
   }
 
   /** Whether [line], which apksim printed, is the plugin's: it is then an event, not a message. */

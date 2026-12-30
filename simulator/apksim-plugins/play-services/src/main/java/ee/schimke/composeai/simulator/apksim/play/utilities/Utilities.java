@@ -30,34 +30,34 @@ public final class Utilities {
     scanner = new CodeScanner();
     blocks = new BlockStore(app);
     referrer = new InstallReferrer(app);
-    service(app, GmsPackages.GMS, "com.google.android.gms.ads.identifier.service.AdvertisingIdService",
+    service(app, "adid", GmsPackages.GMS, "com.google.android.gms.ads.identifier.service.AdvertisingIdService",
         "com.google.android.gms.ads.identifier.service.START", DeviceIds.Advertising::new);
-    service(app, GmsPackages.GMS, "com.google.android.gms.appset.service.AppSetService",
+    service(app, "adid", GmsPackages.GMS, "com.google.android.gms.appset.service.AppSetService",
         "com.google.android.gms.appset.service.START", DeviceIds.AppSet::new);
-    service(app, GmsPackages.GMS, "com.google.android.gms.auth.api.phone.service.SmsRetrieverApiService",
+    service(app, "sms", GmsPackages.GMS, "com.google.android.gms.auth.api.phone.service.SmsRetrieverApiService",
         "com.google.android.gms.auth.api.phone.service.SmsRetrieverApiService.START", SmsCodes.Service::new);
-    service(app, GmsPackages.GMS, "com.google.android.gms.chimera.container.moduleinstall.ModuleInstallService",
+    service(app, "modules", GmsPackages.GMS, "com.google.android.gms.chimera.container.moduleinstall.ModuleInstallService",
         "com.google.android.gms.chimera.container.moduleinstall.ModuleInstallService.START", CodeScanner.Modules::new);
-    service(app, GmsPackages.GMS, "com.google.android.gms.auth.blockstore.service.BlockstoreService",
+    service(app, "blockstore", GmsPackages.GMS, "com.google.android.gms.auth.blockstore.service.BlockstoreService",
         "com.google.android.gms.auth.blockstore.service.START", BlockStore.Service::new);
-    service(app, GmsPackages.PLAY_STORE, "com.google.android.finsky.externalreferrer.GetInstallReferrerService",
+    service(app, "referrer", GmsPackages.PLAY_STORE, "com.google.android.finsky.externalreferrer.GetInstallReferrerService",
         "com.google.android.finsky.BIND_GET_INSTALL_REFERRER_SERVICE", InstallReferrer.Service::new);
     GmsPackages.installActivity(app, "com.google.android.gms.mlkit.barcode.ui.PlatformBarcodeScanningActivityProxy", CodeScanner.SCAN);
     GmsPackages.installActivity(app, SmsCodes.CONSENT_SCREEN, SmsCodes.CONSENT);
     GmsPackages.grant(app, SmsCodes.PERMISSION);
     context.addActivityResultHandler((from, intent, answer) -> sms.start(from, intent, answer)
         || scanner.start(from, intent, answer));
-    context.addCommand("adid", args -> ids.command(args));
-    context.addCommand("sms", args -> sms.command(args));
-    context.addCommand("scan", args -> scanner.command(args));
-    context.addCommand("blockstore", args -> blocks.command(args));
-    context.addCommand("referrer", args -> referrer.command(args));
+    PlayServices.command("adid", args -> ids.command(args));
+    PlayServices.command("sms", args -> sms.command(args));
+    PlayServices.command("scan", args -> scanner.command(args));
+    PlayServices.command("blockstore", args -> blocks.command(args));
+    PlayServices.command("referrer", args -> referrer.command(args));
   }
 
-  private static void service(Application app, String owner, String name, String action, Supplier<GmsBinder> answers) {
+  private static void service(Application app, String part, String owner, String name, String action, Supplier<GmsBinder> answers) {
     ComponentName service = new ComponentName(owner, name);
     GmsPackages.install(app, service, action);
-    PlayServices.context().addBoundService(service, i -> i != null && action.equals(i.getAction()), i -> answers.get());
+    PlayServices.serve(part, service, i -> i != null && action.equals(i.getAction()), i -> answers.get());
   }
 
   /** The words of a command from {@code from} on. */
