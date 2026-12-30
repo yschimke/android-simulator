@@ -60,7 +60,7 @@ internal class AgloseBridge(
   /** Called with each app started, the one a `restart` starts too: the live frames' source. */
   private val onStarted: (AgloseApp) -> Unit = {},
   /** Whether the app is started with [AgloseGoogle.PLUGIN]. */
-  playServices: Boolean = false,
+  private val playServices: Boolean = false,
   /** Whether `http` has what the app sends from its start, as `--inspect-network` asks. */
   private val inspectNetwork: Boolean = false,
   /** apksim's `--clock` and `--timezone` for the first start. */
@@ -157,6 +157,17 @@ internal class AgloseBridge(
   private val errors = AgloseErrors { app }
   private val findings = AgloseFindings(rules, rulesOff, ::emit) { app }
 
+  private val signIns =
+    AgloseSignIns({
+      log.add(it, run)
+      errors.logged(it)
+    }) {
+      launched
+    }
+
+  /** Of the app that runs now. */
+  @Volatile private var run = AgloseLog.Run()
+
   private val entries = AgloseLogEntries {
     errors.logged(it)
     findings.logged(it)
@@ -235,6 +246,7 @@ internal class AgloseBridge(
       audio.close()
       microphone.close()
       bluetooth.close()
+      signIns.close()
     }
     return 0
   }
@@ -288,6 +300,7 @@ internal class AgloseBridge(
     audio.started()
     microphone.started()
     bluetooth.started()
+    if (playServices) signIns.started()
     read(others.first).http.started(record)
     configured.apply(state)
     if (!waits) return
@@ -302,6 +315,7 @@ internal class AgloseBridge(
     more: List<String> = emptyList(),
   ): AgloseApp {
     val run = AgloseLog.Run()
+    this.run = run
     val kept =
       clock.options() +
         (animatorScale?.let { listOf("--anim-scale", it) } ?: emptyList()) +

@@ -99,6 +99,8 @@ internal class AgloseClientApps : AgloseApps {
 
     override fun rfcomm(heard: (String) -> Unit) = sound.rfcomm(heard)
 
+    override fun exchanges(heard: (String) -> Unit) = sound.exchanges(heard)
+
     override val pid: Long = instance.pid()
 
     override val exit: CompletableFuture<AgloseApp.Exit> =

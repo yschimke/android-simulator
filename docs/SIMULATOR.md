@@ -8091,7 +8091,10 @@ emulation** for Firebase services that have no official emulator:
   It covers a 401 or 403 to a request whose `Authorization: Bearer` is a token of the simulator's
   (Google's simulated account's too), sent with OkHttp 5 under its own names, whether or not the
   network inspector records. It is said once the app has read the refusal or closed it, and quotes
-  what the app read. The apksim backend does not say it yet.
+  what the app read. On the apksim backend it is any HTTP client's request with
+  an `Authorization` header, refused while the app is signed in with a simulated account: apksim redacts the header, so
+  that it was the simulated token is likely, not known. It comes from the network inspector, so not with
+  `--no-inspect-network`, and is in the simulator's own `logcat` and `errors`, not in `adb logcat`.
 
 ## Plugins
 

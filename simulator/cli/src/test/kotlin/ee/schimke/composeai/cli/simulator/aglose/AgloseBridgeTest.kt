@@ -1530,6 +1530,42 @@ val AgloseBridgeTest by testSuite {
         assertContains(googleError("""{"cmd":"firebase","action":"clear"}"""), "not clear")
       }
 
+      test("a server that refuses the simulated sign-in is told of in the log, with its reason") {
+        withGoogle.start(fresh = true)
+        val app = google.single()
+        fun exchange(id: Int, status: Int, headers: String = "", more: String = "") {
+          val body = Base64.getEncoder().encodeToString("no\n  kid".toByteArray())
+          app.answers["network detail $id"] =
+            """{"id":$id,"method":"POST","url":"https://a.example/q?key=1","reqHeaders":[$headers],""" +
+              """"respBody":"$body"}"""
+          app.watching!!("""{"id":$id,"method":"POST","status":$status$more}""")
+        }
+        fun said() =
+          googleResult("""{"cmd":"logcat"}""")["entries"]!!
+            .jsonArray
+            .map { it.jsonObject["message"]!!.jsonPrimitive.content }
+            .filter { "a.example" in it }
+        val asks = """["authorization","REDACTED"]"""
+        app.answers["google"] = "accounts=[a@b] choose=first signed-in=none"
+        app.answers["firebase-auth"] = """{"on":true,"users":[]}"""
+        exchange(1, 401, asks)
+        app.answers["google"] = "accounts=[a@b] choose=first signed-in=a@b"
+        exchange(2, 200, asks)
+        exchange(3, 401)
+        exchange(4, 401, asks, ""","rule":1""")
+        assertEquals(emptyList(), said())
+        exchange(5, 401, asks)
+        assertContains(said().single(), "POST https://a.example/q answered 401 while the app is")
+        assertContains(said().single(), "here. It said: no kid")
+        app.answers["google"] = "accounts=[] choose=first signed-in=none"
+        app.answers["firebase-auth"] = """{"on":true,"users":[{"email":"a@b"}]}"""
+        exchange(6, 403, asks)
+        assertContains(said().last(), "answered 403")
+        assertContains(googleResult("""{"cmd":"errors"}""").toString(), "SimulatorSignIn")
+        googleResult("""{"cmd":"restart"}""")
+        assertNotNull(google.last().watching)
+      }
+
       test("the on-device model is the simulator's, through the plugin") {
         withGoogle.start(fresh = true)
         val app = google.single()
@@ -2648,6 +2684,14 @@ private class AgloseBridgeFakeApp(override val pid: Long) : AgloseApp {
 
       override fun close() {}
     }
+
+  /** Null once nobody watches. */
+  @Volatile var watching: ((String) -> Unit)? = null
+
+  override fun exchanges(heard: (String) -> Unit): AutoCloseable {
+    watching = heard
+    return AutoCloseable { watching = null }
+  }
 
   override val exit = CompletableFuture<AgloseApp.Exit>()
 

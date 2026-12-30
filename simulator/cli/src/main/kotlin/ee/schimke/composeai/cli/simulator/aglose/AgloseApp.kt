@@ -44,6 +44,13 @@ internal interface AgloseApp : AutoCloseable {
   fun rfcomm(heard: (String) -> Unit): AutoCloseable =
     throw AgloseCommandFailed("this build of apksim has no classic Bluetooth devices")
 
+  /**
+   * Gives [heard] each exchange of the app's as it ends, in a line of JSON, from a thread of its
+   * own: apksim's `netwatch`, until closed. Those that ended before come first.
+   */
+  fun exchanges(heard: (String) -> Unit): AutoCloseable =
+    throw AgloseCommandFailed("this build of apksim does not tell what the app sends")
+
   /** The app's process, which its log entries carry. */
   val pid: Long
 
