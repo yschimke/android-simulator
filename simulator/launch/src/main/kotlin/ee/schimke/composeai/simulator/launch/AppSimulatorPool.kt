@@ -197,7 +197,10 @@ public class AppSimulatorPool(
               // Project Leyden AOT / Dynamic AppCDS archive, if active on this JVM command.
               SimulatorJvm.archiveReadFiles(command),
         ) ?: command
-      val process = host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE).start()
+      val process =
+        ChildProcesses.start(
+          host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE),
+        )
       val stderr = StderrTail(AppSimulatorLauncher.STDERR_LINES)
       Thread(
           {

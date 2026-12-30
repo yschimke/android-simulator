@@ -665,9 +665,13 @@ class SimulatorSessions(
     return null
   }
 
-  /** Whether [asked] is what a session that named nothing would run on, as [backendOf] has it. */
+  /**
+   * Whether a session that named nothing would run where one that asked for [asked] does. Not known
+   * of a default asked for by name, which runs even what [backendOf] would keep off it.
+   */
   private fun isUsual(asked: String?, configured: String?): Boolean =
-    asked == null || asked == (configured ?: defaultBackend ?: SimulatorBackends.SIMULATOR)
+    asked == null ||
+      asked == SimulatorBackends.SIMULATOR && (configured ?: defaultBackend ?: asked) == asked
 
   fun start(
     appId: String,

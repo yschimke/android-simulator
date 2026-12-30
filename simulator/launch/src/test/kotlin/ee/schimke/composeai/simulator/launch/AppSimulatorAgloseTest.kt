@@ -67,6 +67,11 @@ val AppSimulatorAgloseTest by testSuite {
         assertTrue(none.none { SimulatorJvm.PROPERTY_PROXY_SOCKET in it })
       }
 
+      test("a session may be paused for as long as it takes") {
+        val command = command(AppSimulatorDevice.PHONE, null)
+        assertEquals("0", command[command.indexOf("--anr-timeout") + 1])
+      }
+
       test("a device's state is there from the start") {
         val command = command(AppSimulatorDevice.PHONE, null, state = File("/work/home/state.json"))
         assertEquals("/work/home/state.json", command[command.indexOf("--state") + 1])

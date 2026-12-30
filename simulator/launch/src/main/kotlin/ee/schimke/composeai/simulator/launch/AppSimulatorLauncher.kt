@@ -1415,7 +1415,9 @@ public object AppSimulatorLauncher {
               extraWrite = setOfNotNull(sdcardOf[device], processData[device to apk]),
             ) ?: command
           val process =
-            host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE).start()
+            ChildProcesses.start(
+              host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE),
+            )
           return DeviceProcess(apps[i], process, jail)
         } catch (e: Throwable) {
           jail?.let { runCatching { it.close() } }

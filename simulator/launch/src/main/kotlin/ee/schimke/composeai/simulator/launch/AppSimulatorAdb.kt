@@ -168,7 +168,10 @@ public object AppSimulatorAdb {
             ) + AppSimulatorLauncher.fontReads(host),
           sockets = setOf(tunnel.socket),
         )
-      val process = host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE).start()
+      val process =
+        ChildProcesses.start(
+          host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE),
+        )
       return AppSimulatorLauncher.DeviceProcess(app, process, jail)
     } catch (e: Throwable) {
       runCatching { jail.close() }

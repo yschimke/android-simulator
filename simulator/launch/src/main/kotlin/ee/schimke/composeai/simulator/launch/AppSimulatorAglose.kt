@@ -178,6 +178,8 @@ public object AppSimulatorAglose {
     add("TMPDIR=${tmp.path}")
     addAll(AppSimulatorBridge.jvm(java, BRIDGE_HEAP, cliJars, home, tmp, proxySocket))
     addAll(listOf(apk.path, "--backend", ID, "--control", "stdio", "--headless", "--relaunch"))
+    // A host pauses an idle session (`SIGSTOP`), which its watchdog takes for an app that hangs.
+    addAll(listOf("--anr-timeout", "0"))
     if (systemUi) add("--launcher")
     state?.let { addAll(listOf("--state", it.path)) }
     peer?.let { addAll(listOf("--peer", it)) }
