@@ -364,6 +364,25 @@ val AgloseLaunchTest by testSuite {
         )
       }
 
+      test("system properties are passed on in order, and only as NAME=VALUE") {
+        val tags = "ro.build.tags=release-keys"
+        val url = "debug.app.api=http://host/?a=b"
+        val control = arrayOf("a.apk", "--control", "stdio")
+        assertEquals(
+          listOf("a.apk", "--fresh", "--prop", tags, "--prop", url),
+          bridge(*control, "--prop", tags, "--prop=$url").take(6),
+        )
+        for (bad in listOf("ro.build.tags", "=user", "a b=c")) {
+          val refused = of("a.apk", "--backend", "aglose", "--prop", bad)
+          assertContains(assertIs<AgloseLaunch.Refused>(refused).message, "NAME=VALUE")
+        }
+        // Never left out in silence, on the simulator that has no such option.
+        for (prop in listOf(listOf("--prop", tags), listOf("--prop=$tags"))) {
+          val refused = of("a.apk", "--backend", "robolectric", *prop.toTypedArray())
+          assertContains(assertIs<AgloseLaunch.Refused>(refused).message, "--prop is only for")
+        }
+      }
+
       test("the findings' rules are the bridge's own") {
         val rules = listOf("--findings", "a11y", "--findings-ignore", "a11y.contrast")
         assertEquals(

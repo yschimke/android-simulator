@@ -5156,6 +5156,9 @@ class AndroidSimulatorCommand(
                               apps check to skip real work under tests; MeshCore's watch does).
         --model <m>           Build.MODEL (default Robolectric's "robolectric"); e.g.
                               sdk_gphone64_x86_64 for AndroidX screenshot tests' goldens.
+        --prop <name=value>   A system property the device starts with, and the Build field Android
+                              reads from it, e.g. ro.build.tags=release-keys (repeatable; on
+                              apksim only).
         --screen-size <WxH>   The display's exact pixels in place of --qualifiers' width and
                               height in dp, e.g. 1080x2400 for an API 35 emulator (411.4x914.3dp
                               at 420dpi); Robolectric's WxH qualifier, as --qualifiers can give.

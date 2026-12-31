@@ -1082,6 +1082,9 @@ internal class AgloseBridge(
     const val PROCESSES = "--processes"
     const val BUILD = "--build"
 
+    /** A system property as apksim starts with it, and the `Build` field Android reads from it. */
+    const val PROP = "--prop"
+
     /** Options that apksim has under the same names. */
     private val PASSED =
       listOf("--device", "--fold", "--locale", "--appearance", "--font-scale") +
@@ -1206,6 +1209,7 @@ internal class AgloseBridge(
           AgloseGles.options() +
           passed(rest) +
           rest.flagValuesAll(BUILD).flatMap { listOf(BUILD, it) } +
+          rest.flagValuesAll(PROP).flatMap { listOf(PROP, it) } +
           // A face is what is in front, and a face's or a car's app may have no activity to start.
           listOf(NO_ACTIVITY).filter { it in rest || "--watchface" in rest || CAR in rest } +
           listOf("--launcher", GLASSES).filter { it in rest } +

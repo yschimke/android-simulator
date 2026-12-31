@@ -7429,6 +7429,19 @@ missing or broken (`--play-services`) fail every Wearable call with their own st
 compare against to skip real work in tests and previews: MeshCore's watch shows canned preview
 data, and never touches the Data Layer, unless it is set.
 
+`--prop <name=value>` (repeatable, on apksim only) is a system property the device starts with, and
+the `Build` field Android reads from it. By default `getprop` describes a developer's device:
+`ro.build.type=userdebug`, `ro.build.tags=test-keys`, `ro.debuggable=1` and `ro.secure=0`. To
+describe a production build instead:
+
+```sh
+android-simulator app.apk --prop ro.build.type=user --prop ro.build.tags=release-keys \
+  --prop ro.debuggable=0 --prop ro.secure=1
+```
+
+`simulator_launch` takes them as `props`. They change what the device says about itself, not how it
+behaves.
+
 `--model <m>` replaces Robolectric's `Build.MODEL` (`robolectric`). AndroidX's screenshot rule
 (`AndroidXScreenshotTestRule`) skips every test unless the model contains `gphone`, and names its
 goldens after it, so AndroidX screenshot suites run with `--sdk 35 --model sdk_gphone64_x86_64

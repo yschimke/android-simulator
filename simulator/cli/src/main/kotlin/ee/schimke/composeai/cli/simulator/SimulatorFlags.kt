@@ -162,6 +162,7 @@ internal val LAUNCH_VALUE_FLAGS: Set<String> =
     "--plugin",
     "--profile",
     "--project",
+    "--prop",
     "--proxy-ca",
     "--qualifiers",
     "--record",

@@ -594,6 +594,9 @@ class SimulatorMcp(
           args.string("java")?.let { addAll(listOf("--java", it)) }
           args.string("dataLayer")?.let { addAll(listOf("--data-layer", it)) }
           args.string("fingerprint")?.let { addAll(listOf("--fingerprint", it)) }
+          (args["props"] as? JsonArray)?.forEach { prop ->
+            (prop as? JsonPrimitive)?.contentOrNull?.let { addAll(listOf("--prop", it)) }
+          }
           pair?.let { addAll(listOf("--pair", it.path)) }
           if (pairApksim) addAll(listOf("--backend", "watch=apksim"))
           if (args.boolean("experimental") == true) add("--experimental")
@@ -2108,6 +2111,7 @@ class SimulatorMcp(
             "uninstall":{"type":"boolean","description":"With backend adb: remove the app when the session ends, unless the device had it before."},
             "dataLayer":{"type":"string","enum":["agent"],"description":"Simulate the Wearable Data Layer with you as the peer: what the app sends arrives as datalayer events of kind send; simulator_command dataLayer {action} connects a peer, puts data items, sends messages and replies."},
             "fingerprint":{"type":"string","description":"Build.FINGERPRINT in place of Robolectric's 'robolectric', which some apps check to skip real work under tests."},
+            "props":{"type":"array","items":{"type":"string"},"description":"With backend aglose: system properties the device starts with, each NAME=VALUE, which also set the Build fields Android reads from them, e.g. [\"ro.build.type=user\", \"ro.build.tags=release-keys\"]. Without them the device says it is a userdebug build with test-keys."},
             "pair":{"type":"string","description":"Absolute path to a Wear OS APK to run as this phone app's paired watch."},
             "pairBackend":{"type":"string","enum":["robolectric","apksim"],"description":"With pair: what runs the watch. robolectric (default): this simulator. apksim: the Android CLI's `android apksim`, paired with the phone through the Wearable Data Layer; needs experimental: true."},
             "experimental":{"type":"boolean","description":"Allow experimental features that rely on undocumented internals and may break on any update: pairBackend apksim (an apksim watch on the Data Layer). Do not rely on them."},

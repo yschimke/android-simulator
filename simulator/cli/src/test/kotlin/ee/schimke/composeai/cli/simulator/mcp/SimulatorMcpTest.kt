@@ -318,6 +318,26 @@ val SimulatorMcpTest by testSuite {
           .inOrder()
       }
 
+      test("system properties pass through to the launch, each with its flag") {
+        val apk = apk()
+        call(
+          SimulatorMcp.LAUNCH,
+          buildJsonObject {
+            put("apk", apk.path)
+            put(
+              "props",
+              buildJsonArray {
+                add("ro.build.type=user")
+                add("ro.build.tags=release-keys")
+              },
+            )
+          },
+        )
+        assertThat(started.single())
+          .containsAtLeast("--prop", "ro.build.type=user", "--prop", "ro.build.tags=release-keys")
+          .inOrder()
+      }
+
       test("a Play services state passes through to the launch") {
         call(
           SimulatorMcp.LAUNCH,
