@@ -24,13 +24,16 @@ import java.util.concurrent.atomic.AtomicInteger
  * does, and it only listens on loopback.
  */
 internal class AdbDeviceServer(
-  val port: Int,
+  port: Int,
   private val banner: () -> String,
   private val services: (String) -> AdbService?,
   private val log: (String) -> Unit = {},
 ) : AutoCloseable {
 
   private val server = ServerSocket(port, 50, InetAddress.getLoopbackAddress())
+
+  /** The port listened on: the one asked for, or the system's choice for 0. */
+  val port: Int = server.localPort
   private val connections = ConcurrentHashMap.newKeySet<Socket>()
 
   fun start(): AdbDeviceServer {

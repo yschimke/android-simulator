@@ -271,7 +271,7 @@ val VirtualDeviceTest by testSuite {
   test("the adb transport connects and runs a service on an opened stream") {
     val server =
       AdbDeviceServer(
-          port = 0.let { java.net.ServerSocket(0).use { it.localPort } },
+          port = 0,
           banner = { "device::ro.product.model=Test;features=shell_v2" },
           services = { name ->
             if (name.startsWith("shell:"))

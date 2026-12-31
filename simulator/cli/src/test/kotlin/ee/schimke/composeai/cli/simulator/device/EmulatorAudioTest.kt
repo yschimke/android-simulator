@@ -175,7 +175,7 @@ val EmulatorAudioTest by testSuite {
         onLine = {},
         log = {},
       )
-    val grpc = EmulatorGrpc(device, freePort(), "audio-token", hostMicrophone = fakeMic).start()
+    val grpc = EmulatorGrpc(device, port = 0, "audio-token", hostMicrophone = fakeMic).start()
     val channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.port).usePlaintext().build()
     try {
       device.start()

@@ -287,7 +287,7 @@ private fun withDeviceServer(block: (AdbDeviceServer, DeviceServices) -> Unit) {
       log = {},
     )
   val services = DeviceServices(device)
-  val server = AdbDeviceServer(freePort(), device::banner, services::resolve).start()
+  val server = AdbDeviceServer(port = 0, device::banner, services::resolve).start()
   try {
     block(server, services)
   } finally {

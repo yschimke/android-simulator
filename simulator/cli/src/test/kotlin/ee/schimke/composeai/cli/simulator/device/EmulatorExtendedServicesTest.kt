@@ -761,7 +761,7 @@ private fun withFakeDevice(
       },
     )
   val token = "test-token"
-  val grpc = EmulatorGrpc(device, freePort(), token)
+  val grpc = EmulatorGrpc(device, port = 0, token)
   val console = EmulatorConsole(device, dir.absolutePath, { null })
   try {
     device.start()

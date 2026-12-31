@@ -21,8 +21,6 @@ import io.grpc.ManagedChannelBuilder
 import io.grpc.Metadata
 import io.grpc.stub.StreamObserver
 import java.io.File
-import java.net.InetAddress
-import java.net.ServerSocket
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -420,9 +418,6 @@ val EmulatorInputAndStreamsTest by testSuite {
   }
 }
 
-private fun freePort(): Int =
-  ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
-
 private fun bearer(token: String): CallCredentials =
   object : CallCredentials() {
     override fun applyRequestMetadata(
@@ -543,7 +538,7 @@ private fun withFakeDevice(
       log = {},
     )
   val token = "test-token"
-  val grpc = EmulatorGrpc(device, freePort(), token, clockMs = clockMs)
+  val grpc = EmulatorGrpc(device, port = 0, token, clockMs = clockMs)
   try {
     device.start()
     device.simulator(10_000)
