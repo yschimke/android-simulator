@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.38.0](https://github.com/yschimke/android-simulator/compare/v1.37.0...v1.38.0) (2027-01-01)
+
+
+### Features
+
+* **cli:** add --prop to choose how an apksim device describes itself ([#927](https://github.com/yschimke/android-simulator/issues/927)) ([970c395](https://github.com/yschimke/android-simulator/commit/970c3950a04b1d3553ddf7c276d8adc3a034737e))
+
+
+### Bug Fixes
+
+* **deps:** update dependency io.modelcontextprotocol:kotlin-sdk-server to v0.17.1 ([#840](https://github.com/yschimke/android-simulator/issues/840)) ([aab82fd](https://github.com/yschimke/android-simulator/commit/aab82fd8686f1b5d390afb61f8d0c3a538a5c39e))
+* **deps:** update the daemon's data extractors to 3.30.5 and contracts to 3.52.1 ([#930](https://github.com/yschimke/android-simulator/issues/930)) ([df145be](https://github.com/yschimke/android-simulator/commit/df145be5210c2f3b3cc882603d766a420e270fe3))
+
 ## [1.37.0](https://github.com/yschimke/android-simulator/compare/v1.36.0...v1.37.0) (2026-12-30)
 
 
