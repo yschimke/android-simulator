@@ -83,7 +83,11 @@ val LiveReloadTest by testSuite {
           assertFalse(File(plan.overlay, "com/example/B.class").exists())
           assertFalse(plan.resources)
           assertEquals(apk, plan.resourceApk, "unchanged resources come from the launched APK")
-          assertEquals(listOf(":app:compileDebugJavaWithJavac"), builds.last())
+          assertEquals(
+            listOf(":app:compileDebugJavaWithJavac", ":app:processDebugResources"),
+            builds.last(),
+            "the compile alone need not link resources",
+          )
 
           // Once running, the same build is nothing new; a further edit is.
           live.applied()
@@ -112,7 +116,7 @@ val LiveReloadTest by testSuite {
           val symbols =
             "app/build/intermediates/runtime_symbol_list/debug/processDebugResources/R.txt"
           val rJar =
-            "app/build/intermediates/compile_and_runtime_not_namespaced_r_class_jar/debug/" +
+            "app/build/intermediates/compile_and_runtime_r_class_jar/debug/" +
               "processDebugResources/R.jar"
           zip(
             File(project, linked),
@@ -260,6 +264,18 @@ val LiveReloadTest by testSuite {
           method.visitMaxs(0, 0)
           method.visitEnd()
           writer.visitEnd()
+
+          // Over an APK whose dex is translated as it loads, the compiler's names stand.
+          val asCompiled = File(root, "as-compiled")
+          assertEquals(
+            "app/Screen\$lambda-1",
+            LiveReload.writeOverlayClass(writer.toByteArray(), asCompiled, dexNames = false),
+          )
+          assertTrue(
+            File(asCompiled, "app/Screen\$lambda-1.class")
+              .readBytes()
+              .contentEquals(writer.toByteArray()),
+          )
 
           val name = LiveReload.writeOverlayClass(writer.toByteArray(), root)
 

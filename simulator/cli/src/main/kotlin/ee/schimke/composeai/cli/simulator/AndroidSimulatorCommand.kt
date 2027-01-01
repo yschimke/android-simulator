@@ -1972,6 +1972,7 @@ class AndroidSimulatorCommand(
             bases.getValue(supervisor).apk,
             full = command.boolean("full") == true,
             compile = command.boolean("compile") != false,
+            dexNames = !bases.getValue(supervisor).translatedAsLoaded,
           )
         }
       fun JsonObject.with(vararg extra: Pair<String, kotlinx.serialization.json.JsonElement>) =
@@ -3529,6 +3530,10 @@ class AndroidSimulatorCommand(
     /** The packages of the app's that run from its own copy ([LibraryRelocations]). */
     val relocated: List<String> = emptyList(),
   ) {
+    /** Nothing was converted ahead: the simulator translates [apk]'s dex as its classes load. */
+    val translatedAsLoaded: Boolean
+      get() = entry.classesJar == apk
+
     fun toJson(): JsonObject = buildJsonObject {
       put("apk", apk.path)
       put("cached", entry.cached)

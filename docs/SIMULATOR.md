@@ -6740,16 +6740,17 @@ APK. `--module` names the app module (default `app`), `--variant` the variant (d
 and with no APK given the CLI builds one first. The control channel's **`reload`** then:
 
 1. compiles the edit: when only `.kt` files changed, the [warm compiler](#warm-compile) compiles
-   those files alone; otherwise it runs `:<module>:compile<Variant>JavaWithJavac` through the
-   Tooling API, which runs Kotlin's compile, KSP or kapt, and `process<Variant>Resources` (aapt2's
-   link) before it. The connection stays open between reloads, so the daemon stays warm;
+   those files alone; otherwise it runs `:<module>:compile<Variant>JavaWithJavac` and
+   `:<module>:process<Variant>Resources` through the Tooling API: Kotlin's compile, KSP or kapt, and
+   aapt2's link. The connection stays open between reloads, so the daemon stays warm;
 2. compares every project module's compiler output with what it was at launch:
    `build/tmp/kotlin-classes/<variant>`, AGP 9's built-in Kotlin output,
    `intermediates/javac/…/classes`, JVM modules' `build/classes/*/main`, and a Kotlin
    Multiplatform module's Android target (`build/classes/kotlin/android/main`). Included builds and
    `buildSrc` are build logic and are skipped;
-3. copies each class that changed or is new into an overlay directory, renamed as the APK converter
-   names classes. dex2jar turns every `-` in a name into `_`, so kotlinc's `constructor-impl` and
+3. copies each class that changed or is new into an overlay directory. Over an APK converted ahead,
+   it is renamed as the converter names classes; over one whose dex is translated as it loads (the
+   default), it keeps its names. dex2jar turns every `-` in a name into `_`, so kotlinc's `constructor-impl` and
    `lambda-1` would otherwise call names the converted jar does not have;
 4. hot-swaps the edit into the running app when it can ([below](#hot-swap)), and otherwise
    restarts the app on the APK's converted classes with the overlay in front, keeping its data, as

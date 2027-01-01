@@ -84,9 +84,16 @@ internal class LiveReload(
   private var baseline: Fingerprint? = null
   private var generation = 0
 
-  /** The app module's Kotlin and Java compile tasks: they run its resources' link too. */
+  /**
+   * The app module's Kotlin and Java compile tasks, and its resources' link. The link is named
+   * because the compile need not run it: AGP 9 compiles against `generate<Variant>RFile`'s R class.
+   */
   val compileTasks: List<String>
-    get() = listOf("$module:compile${componentTitle}JavaWithJavac")
+    get() =
+      listOf(
+        "$module:compile${componentTitle}JavaWithJavac",
+        "$module:process${componentTitle}Resources",
+      )
 
   val assembleTask: String
     get() = "$module:assemble$componentTitle"
@@ -189,8 +196,17 @@ internal class LiveReload(
    * Compiles and works out how to deliver the result to a simulator running [launchedApk] (the APK
    * the session started from; its converted classes stay underneath every overlay). A build that
    * changed nothing the running simulator does not already have is [Plan.Unchanged].
+   *
+   * [dexNames]: whether the classes underneath were converted ahead by dex2jar, whose names an
+   * overlaid class then has to use ([writeOverlayClass]). Classes translated from the APK's dex as
+   * they load keep the compiler's names.
    */
-  fun prepare(launchedApk: File, full: Boolean, compile: Boolean = true): Plan {
+  fun prepare(
+    launchedApk: File,
+    full: Boolean,
+    compile: Boolean = true,
+    dexNames: Boolean = true,
+  ): Plan {
     val base = baseline ?: fingerprint().also { baseline = it }
     if (full) return rebuild("a full reload was asked for")
     // compile = false: the caller has compiled the edit into the module's class directories itself
@@ -243,11 +259,11 @@ internal class LiveReload(
       for (name in changed) {
         val compiled = now.classes.getValue(name).second.readBytes()
         bytes[name] = compiled
-        overlayNames[name] = writeOverlayClass(compiled, overlay)
+        overlayNames[name] = writeOverlayClass(compiled, overlay, dexNames)
       }
       if (resourceIds) {
         // Moved ids: every R class, as the module's classes now see them.
-        rJar()?.let { jar -> unzipClasses(jar, overlay) }
+        rJar()?.let { jar -> unzipClasses(jar, overlay, dexNames) }
       }
     }
     val resourceApk =
@@ -552,9 +568,10 @@ internal class LiveReload(
     File(intermediates("runtime_symbol_list"), "R.txt").takeIf { it.isFile }
 
   private fun rJar(): File? =
-    File(intermediates("compile_and_runtime_not_namespaced_r_class_jar"), "R.jar").takeIf {
-      it.isFile
-    }
+    // AGP 9 dropped "not_namespaced" from the directory's name.
+    listOf("compile_and_runtime_r_class_jar", "compile_and_runtime_not_namespaced_r_class_jar")
+      .map { File(intermediates(it), "R.jar") }
+      .firstOrNull { it.isFile }
 
   /** Sizes and times of every module's `src/<set>/assets` and `jniLibs`: packaging-only inputs. */
   private fun assetsStamp(): Long {
@@ -685,10 +702,21 @@ internal class LiveReload(
      * (`constructor-impl` is `constructor_impl`, `lambda-1` is `lambda_1` in the converted jar), so
      * an overlaid class, straight from kotlinc, would call names that do not exist there: Compose
      * code fails at its first value-class call with `NoSuchMethodError`. Each overlaid class gets
-     * the same names, declared and referenced, and is written under its renamed path.
+     * the same names, declared and referenced, and is written under its renamed path. Without
+     * [dexNames] the class is written as it is.
      */
-    internal fun writeOverlayClass(bytes: ByteArray, into: File): String {
+    internal fun writeOverlayClass(
+      bytes: ByteArray,
+      into: File,
+      dexNames: Boolean = true,
+    ): String {
       val reader = ClassReader(bytes)
+      if (!dexNames) {
+        val target = File(into, "${reader.className}.class")
+        target.parentFile.mkdirs()
+        target.writeBytes(bytes)
+        return reader.className
+      }
       val writer = ClassWriter(0)
       reader.accept(ClassRemapper(writer, DexNames), 0)
       val name = DexNames.map(reader.className)
@@ -720,11 +748,11 @@ internal class LiveReload(
         fix(name)!!
     }
 
-    private fun unzipClasses(jar: File, into: File) {
+    private fun unzipClasses(jar: File, into: File, dexNames: Boolean) {
       ZipFile(jar).use { zip ->
         for (entry in zip.entries()) {
           if (entry.isDirectory || !entry.name.endsWith(".class")) continue
-          writeOverlayClass(zip.getInputStream(entry).use { it.readBytes() }, into)
+          writeOverlayClass(zip.getInputStream(entry).use { it.readBytes() }, into, dexNames)
         }
       }
     }

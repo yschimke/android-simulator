@@ -31,7 +31,12 @@ val ProjectTestsTest by testSuite {
           // A later run, a process of its own: nothing compiled differs from the base.
           val unchanged = assertNotNull(tests(project, state, builds).prepare())
           assertEquals(
-            listOf(":app:compileDebugJavaWithJavac", ":app:compileDebugAndroidTestJavaWithJavac"),
+            listOf(
+              ":app:compileDebugJavaWithJavac",
+              ":app:processDebugResources",
+              ":app:compileDebugAndroidTestJavaWithJavac",
+              ":app:processDebugAndroidTestResources",
+            ),
             builds.last(),
           )
           assertNull(unchanged.built)

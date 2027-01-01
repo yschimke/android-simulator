@@ -163,6 +163,36 @@ val SimulatorSupervisorTest by testSuite {
         assertEquals(0, supervisor.awaitExit())
       }
 
+      test("a standby prepared for an apk that was since rebuilt in place is not used") {
+        val apk = File.createTempFile("rebuilt", ".apk")
+        try {
+          apk.writeText("first build")
+          val launch = SimulatorSupervisor.Launch(apk, listOf(apk))
+          val supervisor = supervisor(standby = true, initial = launch)
+          supervisor.start()
+          nextWith("event", "ready")
+
+          assertEquals(
+            "true",
+            supervisor.restart(launch, true, "update")["standby"]!!.jsonPrimitive.content,
+          )
+          apk.writeText("the second build, at the same path")
+          assertEquals(
+            "false",
+            supervisor.restart(launch, true, "update")["standby"]!!.jsonPrimitive.content,
+          )
+          // The next standby is the rebuilt APK's.
+          assertEquals(
+            "true",
+            supervisor.restart(launch, true, "update")["standby"]!!.jsonPrimitive.content,
+          )
+          supervisor.close()
+          assertEquals(0, supervisor.awaitExit())
+        } finally {
+          apk.delete()
+        }
+      }
+
       test("a restore that fails keeps the snapshot for the next restart") {
         var fail = true
         val supervisor = supervisor(failRestore = { fail })
@@ -276,10 +306,12 @@ private class SimulatorSupervisorFixture {
     standby: Boolean = false,
     failRestore: () -> Boolean = { false },
     restores: Boolean = true,
+    initial: SimulatorSupervisor.Launch =
+      SimulatorSupervisor.Launch(File("first.apk"), listOf(File("classes.jar"))),
   ) =
     SimulatorSupervisor(
       device = device,
-      initial = SimulatorSupervisor.Launch(File("first.apk"), listOf(File("classes.jar"))),
+      initial = initial,
       command = { launch ->
         listOf(
           "bash",
