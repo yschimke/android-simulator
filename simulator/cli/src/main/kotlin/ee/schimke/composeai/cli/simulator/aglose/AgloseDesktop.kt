@@ -347,8 +347,13 @@ internal class AgloseDesktop private constructor(private val options: Options) {
       if (backend == LaunchTopology.ROBOLECTRIC) return Launch.Other
       // An unknown name is for the ordinary launch to refuse.
       if (backend != AgloseLaunch.BACKEND) return Launch.Other
+      // Robolectric would leave a property out, and the app would see another device than asked
+      // for.
+      val onlyHere =
+        AgloseBridge.RELAUNCH in args || args.flagValuesAll(AgloseBridge.PROP).isNotEmpty()
       fun unable(why: String): Launch =
-        if (named != null) Launch.Refused("--backend ${AgloseLaunch.BACKEND} $FLAG: $why")
+        if (named != null || onlyHere)
+          Launch.Refused("--backend ${AgloseLaunch.BACKEND} $FLAG: $why")
         else Launch.Simulator("this desktop app runs on Robolectric, not apksim: $why")
 
       val clash = CLASHES.filter { flag -> args.any { it == flag || it.startsWith("$flag=") } }
@@ -462,7 +467,7 @@ internal class AgloseDesktop private constructor(private val options: Options) {
           }
         }
         // An agent reads what this says meanwhile.
-        if (control == null && fetchLater()) {
+        if (control == null && !onlyHere && fetchLater()) {
           return unable("apksim is being downloaded, and the next launch has it")
         }
       }
