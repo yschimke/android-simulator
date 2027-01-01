@@ -93,7 +93,21 @@ internal class SimulatorSupervisor(
   /** The prepared standby, its launch and the overlay directory its class path names. */
   @Volatile private var spare: Spare? = null
 
-  private class Spare(val child: Child, val launch: Launch, val slot: File)
+  private class Spare(
+    val child: Child,
+    val launch: Launch,
+    val slot: File,
+    /** [contentsOf] the launch when the standby was started, before it read any of it. */
+    val contents: List<Pair<Long, Long>>,
+  )
+
+  /**
+   * The size and time of [launch]'s APK and converted classes. A rebuild writes its APK over the
+   * last one, so the same path can name a build that a standby, which has read the older one, does
+   * not run.
+   */
+  private fun contentsOf(launch: Launch): List<Pair<Long, Long>> =
+    listOf(launch.apk, launch.classes.last()).map { it.length() to it.lastModified() }
 
   /**
    * Called with the simulator JVM's pid each time one becomes the session's: the first, before it
@@ -508,12 +522,14 @@ internal class SimulatorSupervisor(
         classes = listOf(slot, launch.classes.last()),
         properties = launch.properties - RESTORE_PROPERTY + (STANDBY_PROPERTY to "true"),
       )
-    spare = Spare(spawn(spareLaunch, first = false, standby = true), spareLaunch, slot)
+    val contents = contentsOf(spareLaunch)
+    spare = Spare(spawn(spareLaunch, first = false, standby = true), spareLaunch, slot, contents)
   }
 
   /**
    * The standby, if it can run [next]: the same APK and converted jar, and only directories in
-   * front of the jar, which are copied into its overlay directory. Otherwise it is ended.
+   * front of the jar, which are copied into its overlay directory. Otherwise it is ended, as it is
+   * when either file has been written since it started.
    */
   private fun takeSpare(next: Launch): Spare? {
     val candidate = spare ?: return null
@@ -523,6 +539,7 @@ internal class SimulatorSupervisor(
       candidate.child.process.isAlive &&
         candidate.launch.apk == next.apk &&
         candidate.launch.classes.last() == next.classes.last() &&
+        candidate.contents == contentsOf(next) &&
         overlays.all { it.isDirectory } &&
         candidate.launch.properties - STANDBY_PROPERTY == next.properties - RESTORE_PROPERTY
     if (!fits) {

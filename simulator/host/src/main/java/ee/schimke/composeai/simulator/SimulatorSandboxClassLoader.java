@@ -64,6 +64,8 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
   static final String[] RUNTIME_FIRST = LibraryRelocation.RUNTIME_FIRST;
 
   private volatile LazyDexClassProvider lazyDex;
+  /** A live reload's classes, which come before the APK's own: see {@link #appClassBytes}. */
+  private volatile OverlayDirs overlays = OverlayDirs.NONE;
   private final InstrumentationConfiguration instrumentationConfig;
 
   public SimulatorSandboxClassLoader(
@@ -91,6 +93,7 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
     }
     for (URL url : urls) {
       if (url != null && url.getPath() != null && url.getPath().endsWith(".apk")) {
+        overlays = OverlayDirs.of(urls);
         try {
           initLazyDex(Path.of(url.toURI()));
           return;
@@ -574,6 +577,14 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
     }
     LazyDexClassProvider dex = lazyDex;
     if (dex != null) {
+      // The translator answers for every class of the APK, so what the class path names ahead of
+      // the APK's classes has to be asked first.
+      byte[] overlaid = overlays.read(classResName);
+      if (overlaid != null) {
+        fromApk.add(classResName);
+        PlatformStubs.collectReferences(overlaid, appReferences);
+        return new ByteArrayInputStream(overlaid);
+      }
       byte[] translated = dex.classBytes(classResName);
       if (translated != null) {
         fromApk.add(classResName);
