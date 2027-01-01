@@ -65,6 +65,33 @@ val AgloseDesktopTest by testSuite {
         assertIs<AgloseDesktop.Launch.Desktop>(of(apk, "--desktop"))
       }
 
+      test("a launch with --prop never falls back to Robolectric, which would leave it out") {
+        val launch = arrayOf(apk, "--desktop", "--prop", "ro.build.type=user")
+        fun refused(why: String, made: AgloseDesktop.Launch) =
+          assertContains(assertIs<AgloseDesktop.Launch.Refused>(made).message, why)
+        refused("display", of(*launch, display = false))
+        refused("display", of(*launch, env = "aglose", display = false))
+        refused("wear", of(*launch, form = ApkFormFactor.WEAR))
+        refused("no network", of(*launch, install = { "no network" }))
+        refused("display", of(apk, "--desktop", "--relaunch", display = false))
+        // It waits for the build, where another launch starts in the simulator meanwhile.
+        var waited = false
+        val made =
+          of(
+            *launch,
+            missing = true,
+            install = {
+              waited = true
+              null
+            },
+          )
+        assertContains(
+          assertIs<AgloseDesktop.Launch.Desktop>(made).options.bridgeArgs.zipWithNext(),
+          "--prop" to "ro.build.type=user",
+        )
+        assertTrue(waited)
+      }
+
       test("the bridge gets the window's size and this screen's density, and none of ours") {
         val options =
           desktop("--links", "open", "--allow-host=Example.com", "--font-scale", "1.3", "--control")
