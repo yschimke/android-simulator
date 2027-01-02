@@ -1,11 +1,15 @@
 # The inspect plugin
 
 What looks into a running app with nothing in its APK. The bridge passes it to apksim on each launch, for its own
-`strictMode`, `leaks`, `theme`, `privacy`, `browser` and `share` commands and those of the app's life. Each command answers one line of JSON, or `error: …`.
+`strictMode`, `leaks`, `theme`, `browser` and `share` commands and those of the app's life. All are `plugin inspect COMMAND`, and answer one line of JSON, or `error: …`.
+
+It runs on aglose's plugin API (`api=1`), so it needs nothing of the fork. That API calls a command on the app's main
+thread. `leaks` takes longer than that may wait, so until it is done it answers `{"later":ID}`, and `later ID` asks again.
+Setting the display's power is the one thing that goes round Android's API, to Robolectric's `ShadowPowerManager`.
 
 ## `strictmode [on | off | clear]` (`StrictModeWatch`)
 The framework's own StrictMode on the app's main thread and process: from before the app's providers and
-`Application.onCreate` with `--plugin-opt inspect.strict=true`, or from `strictmode on`. The answer has `on`, `total` and
+`Application.onCreate` with `--jvm -Dcomposeai.simulator.strictMode=true`, or from `strictmode on`. The answer has `on`, `total` and
 `violations`, an entry for each kind and place in the app (`type`, `message`, `thread`, `count`, `stack`). Violations also
 go to the app's log, as on a device. What apksim or Robolectric does itself is left out.
 
@@ -22,21 +26,7 @@ the `referent` of a `watchClass` whose `retained` is true, with its `className` 
 name the path that holds it. **The file has all of the process's memory, a typed password included.** The names of
 `Leaks.Watched` and its fields are read from the dump, so they are a format.
 
-## `reads [on | off | clear]` (`PersonalReads`)
-The calls in the app's own code, its libraries' included, that read personal data: device and SIM ids, accounts, contacts,
-calendar, call log, messages, location, the clipboard and the installed apps. From before `attachBaseContext` with
-`--plugin-opt inspect.reads=true`, or from `reads on`. The answer has `on` and `reads`, an entry for each API and place:
-`api`, `data`, `detail` (`android_id`, or a provider's address with what was looked up left out), `count`, `firstMs`,
-`lastMs`, `thread` and `stack`. The value read is never in it.
-
-A call that was refused is listed too, as the app asked. Calls by reflection, from native code, or through Play services
-are not. apksim tells the plugin of the methods under `calls` in its descriptor, and costs nothing for others.
-
-## `inspect.android-id`, `inspect.clipboard` (`Marks`)
-Options that give the device these values before the app starts, for the bridge's `privacy` command to follow. The bridge
-keeps the app data of such a launch apart, since both stay in it.
-
-## `ui theme` (`ThemeReader`)
+## `theme` (`ThemeReader`)
 What `MaterialTheme` gave the layouts on screen, resolved: Material 3, Material, and Wear Compose's two. Read from the
 layout tree by reflection, so a minified app answers an empty list.
 
@@ -61,8 +51,6 @@ What the app opens outside itself, kept instead of being lost. The start goes on
   `keep off` stops keeping them. In a word, `%20` is a space.
 
 ## What was checked
-`check.sh` drives [`samples/inspected`](../../../samples/inspected) on apksim. The plugin adds no measurable time or
-memory to a launch, but an apksim with a plugin starts cold: a process that apksim prepared ahead is not used.
-
-On an apksim from before `CommandHandler.background`, `leaks` holds the app still while it works, and `ui theme` is
-unknown. On one from before `ApksimPlugin.onCall`, `reads` answers an error.
+`check.sh` drives [`samples/inspected`](../../../samples/inspected) on apksim, with the [privacy plugin](../privacy/README.md)
+too. It passes on aglose's own build without that one (`PRIVACY=`). The plugin adds no measurable time or memory to a
+launch, but an apksim with a plugin starts cold: a process that apksim prepared ahead is not used.

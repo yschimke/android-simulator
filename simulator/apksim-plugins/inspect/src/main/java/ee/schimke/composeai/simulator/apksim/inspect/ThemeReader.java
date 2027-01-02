@@ -20,7 +20,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * `ui theme`: the Material themes the layouts on screen were composed under, with every color, type style and shape as the
+ * `theme`: the Material themes the layouts on screen were composed under, with every color, type style and shape as the
  * app resolved it, and the fonts its text asked for (README.md).
  *
  * <p>Read by reflection from Compose's layout tree, so it needs no `ui names on`: each LayoutNode carries the
@@ -146,9 +146,9 @@ final class ThemeReader {
     return new ArrayList<>((List<?>) views.get(global.getMethod("getInstance").invoke(null)));
   }
 
-  /** `ui theme`, on the main thread. */
+  /** `theme`, on the main thread. */
   static String command(String[] args, Context context) throws ReflectiveOperationException {
-    if (args.length > 2) return "error: usage: ui theme";
+    if (args.length > 1) return "error: usage: theme";
     List<View> roots = new ArrayList<>();
     for (Object view : windows()) roots.add((View) view);
     return snapshot(roots, context).toString();

@@ -119,6 +119,10 @@ include(":simulator-apksim-plugin-inspect")
 
 project(":simulator-apksim-plugin-inspect").projectDir = file("simulator/apksim-plugins/inspect")
 
+include(":simulator-apksim-plugin-privacy")
+
+project(":simulator-apksim-plugin-privacy").projectDir = file("simulator/apksim-plugins/privacy")
+
 include(":simulator-apksim-plugin-wear-renderers")
 
 project(":simulator-apksim-plugin-wear-renderers").projectDir =

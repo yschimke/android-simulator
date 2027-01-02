@@ -152,14 +152,14 @@ private class AgloseInspectFixture {
 
   val leaky = AgloseInspectFakeApp {
     when {
-      it == "leaks" ->
+      it == "plugin inspect leaks" ->
         """{"retained":[${retained.joinToString { k -> """{"key":$k,"className":"A"}""" }}],"pending":0}"""
-      it.startsWith("leaks dump ") && retained.isEmpty() -> """{"retained":0}"""
-      it.startsWith("leaks dump ") -> {
-        File(it.split(' ')[2]).writeText("heap")
+      it.startsWith("plugin inspect leaks dump ") && retained.isEmpty() -> """{"retained":0}"""
+      it.startsWith("plugin inspect leaks dump ") -> {
+        File(it.split(' ')[4]).writeText("heap")
         """{"retained":1,"path":"x","bytes":4,"ms":3,"watchClass":"W"}"""
       }
-      it == "leaks clear retained" -> "{}".also { retained = emptyList() }
+      it == "plugin inspect leaks clear retained" -> "{}".also { retained = emptyList() }
       else -> "{}"
     }
   }

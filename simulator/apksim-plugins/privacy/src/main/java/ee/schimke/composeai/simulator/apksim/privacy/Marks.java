@@ -1,4 +1,4 @@
-package ee.schimke.composeai.simulator.apksim.inspect;
+package ee.schimke.composeai.simulator.apksim.privacy;
 
 import android.app.Application;
 import android.content.ClipData;
@@ -8,7 +8,7 @@ import java.util.Map;
 
 /**
  * Values that the device has before the app starts, for whoever looks where they go: {@code
- * inspect.android-id} and {@code inspect.clipboard}.
+ * privacy.android-id} and {@code privacy.clipboard}.
  */
 final class Marks {
   private Marks() {}

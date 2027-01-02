@@ -15,14 +15,14 @@ import java.util.regex.Pattern;
  * A stack as the app would have it on a device: from the framework method it called down to where the platform calls the
  * app, without the shadows, the instrumented copies and what runs the app under it.
  */
-final class AppStack {
+public final class AppStack {
   /** The frames, the call first, and which of them is the app's nearest. */
-  final List<String> stack;
-  final int app;
+  public final List<String> stack;
+  public final int app;
 
   private static volatile Application application;
 
-  static void install(Application application) {
+  public static void install(Application application) {
     AppStack.application = application;
   }
 
@@ -32,7 +32,7 @@ final class AppStack {
   }
 
   /** Of [trace], without the classes on top that [reports] names; null when no code of the app is in it. */
-  static AppStack of(StackTraceElement[] trace, Predicate<String> reports) {
+  public static AppStack of(StackTraceElement[] trace, Predicate<String> reports) {
     List<String> stack = new ArrayList<>();
     int app = -1;
     for (StackTraceElement f : trace) {
@@ -49,11 +49,11 @@ final class AppStack {
   }
 
   /** What tells one place in the app from another: its frames from the nearest on. */
-  String place() {
+  public String place() {
     return String.join("\n", stack.subList(app, stack.size()));
   }
 
-  List<String> first(int max) {
+  public List<String> first(int max) {
     return stack.size() > max ? List.copyOf(stack.subList(0, max)) : stack;
   }
 
@@ -75,13 +75,15 @@ final class AppStack {
   };
 
   /**
-   * Robolectric's, apksim's or this plugin's. apksim's by where the class is from, not the package alone, as an app may
+   * Robolectric's, apksim's or our plugins'. apksim's by where the class is from, not the package alone, as an app may
    * be called dev.apksim.something.
    */
   private static boolean ours(String c) {
-    if (c.startsWith("org.robolectric.") || c.startsWith(AppStack.class.getPackageName() + ".")) return true;
+    if (c.startsWith("org.robolectric.") || c.startsWith(OURS)) return true;
     return c.startsWith("dev.apksim.") && from(ApksimPlugin.class, c) != From.ELSEWHERE;
   }
+
+  private static final String OURS = "ee.schimke.composeai.simulator.apksim.";
 
   private enum From {
     SAME,

@@ -1,7 +1,8 @@
-package ee.schimke.composeai.simulator.apksim.inspect;
+package ee.schimke.composeai.simulator.apksim.privacy;
 
 import android.net.Uri;
 import dev.apksim.plugin.ApksimPlugin;
+import ee.schimke.composeai.simulator.apksim.inspect.AppStack;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,8 +19,7 @@ import org.json.JSONObject;
  * say what came before a consent. The value that was read is in none of it, nor what was looked up.
  *
  * <p>apksim tells the plugin of each call of the methods that its descriptor names ({@link #called}): those in
- * {@link #WATCHED}. What an app reads in attachBaseContext comes before the plugin has its options, so reads are kept from
- * the start, and forgotten by {@link #install} if nobody asked.
+ * {@link #WATCHED}, what it reads in attachBaseContext included.
  */
 final class PersonalReads {
   static final String USAGE = "error: usage: reads [on | off | clear]";
@@ -91,12 +91,6 @@ final class PersonalReads {
       this.thread = thread;
       this.stack = stack;
     }
-  }
-
-  /** On or off, as the launch asked. */
-  static void install(boolean asked) {
-    on = asked;
-    if (!asked) clear();
   }
 
   private static void clear() {

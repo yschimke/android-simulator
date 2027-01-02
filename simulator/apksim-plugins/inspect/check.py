@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""What check.sh runs: check.py APKSIM PLUGIN APK OUT_DIR.
+"""What check.sh runs: check.py APKSIM PLUGIN APK OUT_DIR [PRIVACY_PLUGIN], without the last one on a build with no loader for it.
 
 A violation from before Application.onCreate and one of each kind the app makes on request, none of apksim's own; a
 leaked activity and one that is not, closed and rotated, and the heap dump that has it; the theme's roles and fonts."""
 import json
 import pathlib
+import re
 import socket
 import subprocess
 import sys
 import time
 
 APKSIM, PLUGIN, APK, OUT = sys.argv[1:5]
+PRIVACY = sys.argv[5] if len(sys.argv) > 5 else None
+OURS = ("strictmode", "leaks", "theme", "app-control", "leaving", "later")
 PACKAGE = "ee.schimke.composeai.samples.inspected."
 SCREEN = PACKAGE + "FaultActivity"
 failed = 0
@@ -34,8 +37,8 @@ def main():
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     app = subprocess.Popen(
-        [APKSIM, "--headless", "--fresh", "--data-slots", "inspected", "--plugin", PLUGIN, "--plugin-opt",
-         "inspect.strict=true", "--plugin-opt", "inspect.reads=true", "--control", str(port), APK], stdout=open(log, "w"), stderr=subprocess.STDOUT)
+        [APKSIM, "--headless", "--fresh", "--data-slots", "inspected", "--plugin", PLUGIN, "--jvm",
+         "-Dcomposeai.simulator.strictMode=true", *(["--plugin", PRIVACY] if PRIVACY else []), "--control", str(port), APK], stdout=open(log, "w"), stderr=subprocess.STDOUT)
     try:
         control = None
         for _ in range(480):
@@ -52,6 +55,15 @@ def main():
         lines = control.makefile("rw", encoding="utf-8", newline="\n")
 
         def send(command):
+            if command.split()[0] in OURS:
+                command = "plugin inspect " + command
+            right, answer = ask(command)
+            while later := re.fullmatch(r'{"later":(\d+)}', answer):
+                time.sleep(0.05)
+                right, answer = ask(f"plugin inspect later {later[1]}")
+            return right, answer
+
+        def ask(command):
             lines.write(f"checked {command}\n")
             lines.flush()
             how, _, answer = lines.readline().rstrip("\n").partition(" ")
@@ -73,11 +85,11 @@ def main():
             return [v for v in said("strictmode")["violations"] if v["type"] == kind]
 
         send("settle")
-        check("the plugin's commands", send("plugins")[1] == "plugins=inspect commands=app-control,leaks,leaving,reads,strictmode,ui theme", send("plugins"))
 
-        got = said("reads")
-        check("reads: on from launch, what attachBaseContext reads included", got["on"] and [(r["api"], r["detail"]) for r in got["reads"]
-              if PACKAGE + "InspectedApp.attachBaseContext" in frames(r)] == [("Secure.getString", "android_id")], got)
+        if PRIVACY:
+            got = said("reads")
+            check("reads: on from launch, what attachBaseContext reads included", got["on"] and [(r["api"], r["detail"]) for r in got["reads"]
+                  if PACKAGE + "InspectedApp.attachBaseContext" in frames(r)] == [("Secure.getString", "android_id")], got)
         first = said("strictmode")
         check("strictmode: on from launch", first["on"], first)
         started = [v for v in first["violations"] if PACKAGE + "InspectedApp.onCreate" in frames(v)]
@@ -144,43 +156,45 @@ def main():
         got = said("leaks")["retained"]
         check("leaks: retained, by class", [r["className"] for r in got] == [SCREEN] * 2 and all(r["ageMs"] >= 5000 for r in got), got)
         for command, why in ((f"leaks dump {dump}", "is there already"), (f"leaks dump {out}/heap.bin", ".hprof"),
-                             ("leaks dump", "usage"), ("leaks what", "usage"), ("strictmode what", "usage"), ("reads what", "usage"), ("ui theme what", "usage")):
+                             ("leaks dump", "usage"), ("leaks what", "usage"), ("strictmode what", "usage"), ("theme what", "usage"), ("app-control what", "usage"), ("leaving what", "usage")):
             right, answer = send(command)
             check(f"refused: {command.replace(str(out), 'DIR')}", not right and why in answer, answer)
         check("leaks dump replace", said(f"leaks dump {dump} replace")["retained"] == 2)
         check("leaks clear retained", said("leaks clear retained") == {"retained": [], "pending": 0})
 
-        said("reads clear")
-        show("reads=1")
-        reads = said("reads")["reads"]
-        got = {(r["api"], r["data"], r.get("detail"), r["count"]) for r in reads}
-        check("reads: each place once, with its count, a refused one too, and nobody's data left out", got == {
-            ("TelephonyManager.getLine1Number", "phone number", None, 2), ("AccountManager.getAccounts", "accounts", None, 2),
-            ("ClipboardManager.getPrimaryClip", "clipboard", None, 2), ("ApplicationPackageManager.getInstalledPackages", "installed apps", None, 2),
-            ("LocationManager.getLastKnownLocation", "location", None, 2),
-            ("ContentResolver.query", "contacts", "content://com.android.contacts/data/phones/filter/…", 2)}, got)
-        check("reads: a library's place, though it is called com.android", all(
-            next(f for f in r["stack"] if not f.startswith("android.")).startswith("com.android.tracker.Tracker.") and SCREEN in frames(r)
-            for r in reads), reads)
-        check("reads: not the name that was asked for", "bob" not in json.dumps(reads), reads)
-        close()
-        check("reads off", said("reads off") == {"on": False, "reads": reads} and said("reads clear")["reads"] == [])
-        show("reads=1")
-        check("reads off: nothing more", said("reads")["reads"] == [], said("reads"))
-        close()
-        said("reads on")
-        show("reads=1")
-        check("reads on, in a running app", len(said("reads")["reads"]) == 6, said("reads"))
-        close()
+        if PRIVACY:
+            said("reads clear")
+            show("reads=1")
+            reads = said("reads")["reads"]
+            got = {(r["api"], r["data"], r.get("detail"), r["count"]) for r in reads}
+            check("reads: each place once, with its count, a refused one too, and nobody's data left out", got == {
+                ("TelephonyManager.getLine1Number", "phone number", None, 2), ("AccountManager.getAccounts", "accounts", None, 2),
+                ("ClipboardManager.getPrimaryClip", "clipboard", None, 2), ("ApplicationPackageManager.getInstalledPackages", "installed apps", None, 2),
+                ("LocationManager.getLastKnownLocation", "location", None, 2),
+                ("ContentResolver.query", "contacts", "content://com.android.contacts/data/phones/filter/…", 2)}, got)
+            check("reads: a library's place, though it is called com.android", all(
+                next(f for f in r["stack"] if not f.startswith("android.")).startswith("com.android.tracker.Tracker.") and SCREEN in frames(r)
+                for r in reads), reads)
+            check("reads: not the name that was asked for", "bob" not in json.dumps(reads), reads)
+            close()
+            check("reads off", said("reads off") == {"on": False, "reads": reads} and said("reads clear")["reads"] == [])
+            show("reads=1")
+            check("reads off: nothing more", said("reads")["reads"] == [], said("reads"))
+            close()
+            said("reads on")
+            show("reads=1")
+            check("reads on, in a running app", len(said("reads")["reads"]) == 6, said("reads"))
+            close()
+            check("refused: reads what", not send("reads what")[0])
 
-        got = said("ui theme")
+        got = said("theme")
         theme = got["themes"][0]
         tokens = theme["resolvedTokens"]
-        check("ui theme: Material 3's roles, as the app set them",
+        check("theme: Material 3's roles, as the app set them",
               theme["system"] == "material3" and tokens["colorScheme"]["primary"] == "#FF123456"
               and tokens["typography"]["bodyLarge"]["fontSizeUnit"] == "Sp" and "3.0.dp" in tokens["shapes"]["medium"], theme)
         fonts = {sample: f for f in got["fonts"]["fonts"] for sample in f["samples"]}
-        check("ui theme: the fonts in use", "Inspected" in fonts and fonts["Typewriter"]["requestedFamily"] == "monospace"
+        check("theme: the fonts in use", "Inspected" in fonts and fonts["Typewriter"]["requestedFamily"] == "monospace"
               and fonts["Typewriter"]["weight"] == 700, fonts)
         check("ui: apksim's own parts still answer", send("ui rev")[0])
         send("quit")
