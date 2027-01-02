@@ -19,7 +19,7 @@ grpc = "1.86.0"
 json-org = "20250517"
 junit = "4.13.2"
 jupiter = "6.1.3"
-mcp-kotlin-sdk = "0.17.1"
+mcp-kotlin-sdk = "0.17.2"
 truth = "1.4.5"
 kotlin = "2.5.0"
 # samples/rive only: an Android app for the Rive simulator check.
