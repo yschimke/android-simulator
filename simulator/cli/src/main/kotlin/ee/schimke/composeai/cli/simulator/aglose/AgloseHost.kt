@@ -41,7 +41,7 @@ internal class AgloseHost(
     val words =
       if (request.boolean("cancel") == true) listOf("cancel")
       else given.map { encode(File(it).absolutePath) }
-    val said = app().command((listOf("hostpick", "$id") + words).joinToString(" "))
+    val said = app().command((listOf("plugin $PLUGIN pick", "$id") + words).joinToString(" "))
     val document =
       said
         .substringAfter(' ', "")
@@ -59,7 +59,7 @@ internal class AgloseHost(
 
   /** Any text, where apksim's own command takes one line. */
   fun copy(text: String) {
-    app().command("hostclip ${encode(text)}")
+    app().command("plugin $PLUGIN clip ${encode(text)}")
   }
 
   private fun encode(text: String) = Base64.getEncoder().encodeToString(text.toByteArray())
@@ -68,6 +68,9 @@ internal class AgloseHost(
     /** The bridge's option that turns this on, with where the app's shared files are copied to. */
     const val FLAG = "--host-events"
     const val PLUGIN = "host"
+
+    /** HostPlugin.DIR: a service plugin has no options, so a system property says it. */
+    const val DIR = "composeai.simulator.hostDir"
 
     /** HostPlugin.MARK, in `simulator/apksim-plugins/host`. */
     const val MARK = "[host] "

@@ -321,8 +321,8 @@ internal class AgloseLifecycle(
         "share" to setOf("policy", "answer"),
       )
 
-    private const val CONTROL = "app-control"
-    private const val LEAVING = "leaving"
+    private const val CONTROL = "plugin ${AgloseInspect.PLUGIN} app-control"
+    private const val LEAVING = "plugin ${AgloseInspect.PLUGIN} leaving"
     private const val POLL_MS = 20L
     private const val SOON_NANOS = 500_000_000L
     private const val FINISH_NANOS = 2_000_000_000L

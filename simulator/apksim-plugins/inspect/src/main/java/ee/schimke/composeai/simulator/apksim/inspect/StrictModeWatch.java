@@ -12,7 +12,7 @@ import org.json.JSONObject;
 
 /**
  * The framework's own StrictMode on the app's main thread and process, without a line in the app: from before its
- * providers and Application.onCreate with the plugin's `strict` option, or from now on with `strictmode on`. Violations go to the
+ * providers and Application.onCreate with the system property that the plugin reads, or from now on with `strictmode on`. Violations go to the
  * app's log as on a device, and the `strictmode` command lists them, one entry for each kind and place in the app, with its count.
  *
  * <p>What apksim or Robolectric does itself is left out of the list ({@link #violated}). An app that sets its own policy

@@ -28,7 +28,8 @@ internal class AgloseInspect(private val app: () -> AgloseApp) {
   private var countingSince = 0L
 
   fun handle(cmd: String, request: JsonObject): JsonObject =
-    if (cmd == "theme") ask("ui theme") else composition(request)
+    if (cmd == "theme") Json.parseToJsonElement(app().plugin(PLUGIN, "theme")).jsonObject
+    else composition(request)
 
   /** On each start of the app: it counts nothing yet. */
   fun started() {
@@ -202,6 +203,9 @@ internal class AgloseInspect(private val app: () -> AgloseApp) {
         )
       }
 
+    const val PLUGIN = "inspect"
+    /** The system property with which its StrictMode is on before the app's code runs. */
+    const val STRICT = "composeai.simulator.strictMode"
     private const val MAX_DEPTH = 600
   }
 }

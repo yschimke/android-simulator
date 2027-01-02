@@ -84,7 +84,7 @@ internal class AgloseLeaks(
   }
 
   private fun ask(command: String, of: AgloseApp = app()): JsonObject =
-    Json.parseToJsonElement(of.command(command)).jsonObject
+    Json.parseToJsonElement(of.plugin(AgloseInspect.PLUGIN, command)).jsonObject
 
   @Synchronized
   private fun status(state: JsonObject) = buildJsonObject {

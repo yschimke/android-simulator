@@ -79,10 +79,6 @@ final class LeavingApp {
     }
   }
 
-  static boolean changesApp(String[] a) {
-    return a.length > 2;
-  }
-
   static String command(String[] a, Application app) throws JSONException {
     if (a.length == 2 && a[1].equals("pages")) {
       JSONArray open = new JSONArray();

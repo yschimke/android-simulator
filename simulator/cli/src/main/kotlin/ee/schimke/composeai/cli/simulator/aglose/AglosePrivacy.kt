@@ -281,6 +281,8 @@ internal class AglosePrivacy(
   companion object {
     const val FLAG = "--privacy-canaries"
 
+    const val PLUGIN = "privacy"
+
     /** Of its own, as the marked id and the text on the clipboard would stay for later launches. */
     const val DATA_SLOTS = "simulatorprivacy"
 
@@ -294,9 +296,9 @@ internal class AglosePrivacy(
     /** What a launch gets for it, besides the plugin; [place] is the person's own `--location`. */
     fun options(place: Boolean): List<String> {
       val marked = PrivacyCanaries.defaults()
-      return listOf("reads=true", "android-id=${marked.androidId}", "clipboard=${marked.clipboard}")
-        .flatMap { listOf(AgloseBridge.PLUGIN_OPTION, "inspect.$it") } +
-        if (place) emptyList() else listOf("--location", "${marked.latitude},${marked.longitude}")
+      return listOf("android-id=${marked.androidId}", "clipboard=${marked.clipboard}").flatMap {
+        listOf(AgloseBridge.PLUGIN_OPTION, "$PLUGIN.$it")
+      } + if (place) emptyList() else listOf("--location", "${marked.latitude},${marked.longitude}")
     }
 
     private const val LOG_LINES = 20_000

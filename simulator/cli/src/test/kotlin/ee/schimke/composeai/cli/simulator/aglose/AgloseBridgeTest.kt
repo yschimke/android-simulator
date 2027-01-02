@@ -132,9 +132,9 @@ val AgloseBridgeTest by testSuite {
           bridge.reply(Json.parseToJsonElement(request).jsonObject).let {
             assertNotNull(it["result"], "$it").jsonObject
           }
-        app.answers["hostpick 3 ${base64("/in/a file.txt")}"] = "picked"
-        app.answers["hostpick 4 cancel"] = "cancelled"
-        app.answers["hostpick 5"] = "picked ${base64("primary:Download/new file.txt")}"
+        app.answers["plugin host pick 3 ${base64("/in/a file.txt")}"] = "picked"
+        app.answers["plugin host pick 4 cancel"] = "cancelled"
+        app.answers["plugin host pick 5"] = "picked ${base64("primary:Download/new file.txt")}"
         app.answers["stats"] = "heap=1 data=${tmp.root.path} clockAheadMs=0"
         assertEquals(
           "\"picked\"",
@@ -157,7 +157,7 @@ val AgloseBridgeTest by testSuite {
         bridge.reply(
           Json.parseToJsonElement("""{"cmd":"clipboard","text":"one\n  two"}""").jsonObject,
         )
-        assertContains(app.sent, "hostclip ${base64("one\n  two")}")
+        assertContains(app.sent, "plugin host clip ${base64("one\n  two")}")
         bridge.reply(Json.parseToJsonElement("""{"cmd":"text","text":" "}""").jsonObject)
         assertContains(app.sent, "type64 ${base64(" ")}")
         bridge.reply(Json.parseToJsonElement("""{"cmd":"text","text":"a b"}""").jsonObject)
@@ -233,7 +233,7 @@ val AgloseBridgeTest by testSuite {
       test("the front activity finishes, and the reply waits until it is off the stack") {
         bridge.start(fresh = false)
         val app = apps.single().first
-        app.answers["app-control finish"] = """{"finished":"app.Detail"}"""
+        app.answers["plugin inspect app-control finish"] = """{"finished":"app.Detail"}"""
         var asked = 0
         app.onCommand = {
           if (it != "stack") null
@@ -249,11 +249,11 @@ val AgloseBridgeTest by testSuite {
         bridge.start(fresh = false)
         val app = apps.single().first
         app.answers["info"] = "pkg=app behind=none x"
-        app.answers["app-control state"] = """{"activity":"app.Main","bytes":4}"""
+        app.answers["plugin inspect app-control state"] = """{"activity":"app.Main","bytes":4}"""
         app.sent.clear()
         result("""{"cmd":"savedState"}""")
-        assertEquals(listOf("info", "home", "app-control state", "resume"), app.sent)
-        app.failures["app-control state"] = "app-control: error: it cannot be saved"
+        assertEquals(listOf("info", "home", "plugin inspect app-control state", "resume"), app.sent)
+        app.failures["plugin inspect app-control state"] = "app-control: error: it cannot be saved"
         app.sent.clear()
         assertContains(error("""{"cmd":"savedState"}"""), "cannot be saved")
         assertEquals("resume", app.sent.last())
@@ -280,7 +280,7 @@ val AgloseBridgeTest by testSuite {
         val given = mutableListOf<String>()
         fun hears(app: AgloseBridgeFakeApp) {
           app.onCommand = {
-            if (it.startsWith("app-control restore /"))
+            if (it.startsWith("plugin inspect app-control restore /"))
               given += File(it.substringAfter("restore ")).readText()
             null
           }
@@ -293,7 +293,10 @@ val AgloseBridgeTest by testSuite {
         assertEquals("""{"restored":"app.Detail"}""", result(request))
         assertEquals(listOf("c3Rh"), given)
         assertEquals(1, apps.size, "nothing to stop first")
-        assertEquals(listOf("process-death", "app-control restore none"), app.sent.takeLast(2))
+        assertEquals(
+          listOf("process-death", "plugin inspect app-control restore none"),
+          app.sent.takeLast(2),
+        )
         // Behind another activity, it takes a process that has nothing else open.
         app.answers["stack"] = "app.Main=resumed; app.Detail=stopped"
         result(request)
@@ -328,8 +331,8 @@ val AgloseBridgeTest by testSuite {
       test("a service is stopped by its component or action") {
         bridge.start(fresh = false)
         val app = apps.single().first
-        app.answers["app-control stop-service app/.Sync"] = """{"running":true}"""
-        app.answers["app-control stop-service a%20b"] = """{"running":false}"""
+        app.answers["plugin inspect app-control stop-service app/.Sync"] = """{"running":true}"""
+        app.answers["plugin inspect app-control stop-service a%20b"] = """{"running":false}"""
         assertEquals(
           """{"running":true}""",
           result("""{"cmd":"stopService","intent":{"component":"app/.Sync"}}"""),
@@ -348,16 +351,20 @@ val AgloseBridgeTest by testSuite {
         val app = apps.single().first
         app.answers["ambient"] = "ambient off"
         app.answers["info"] = "pkg=app behind=none x"
-        app.answers["app-control screen"] = """{"interactive":false}"""
+        app.answers["plugin inspect app-control screen"] = """{"interactive":false}"""
         app.sent.clear()
         assertEquals(
           """{"state":"off","interactive":false,"dark":true}""",
           result("""{"cmd":"screen","state":"off"}"""),
         )
-        assertTrue(app.sent.indexOf("lock") < app.sent.indexOf("app-control screen off"))
+        assertTrue(
+          app.sent.indexOf("lock") < app.sent.indexOf("plugin inspect app-control screen off"),
+        )
         app.answers["info"] = "pkg=app behind=lock x"
         result("""{"cmd":"wake"}""")
-        assertTrue(app.sent.indexOf("app-control screen on") < app.sent.indexOf("unlock"))
+        assertTrue(
+          app.sent.indexOf("plugin inspect app-control screen on") < app.sent.indexOf("unlock"),
+        )
         assertContains(error("""{"cmd":"screen","burnIn":true}"""), "going ambient")
         assertContains(error("""{"cmd":"screen","state":"dim"}"""), "not dim")
       }
@@ -380,28 +387,45 @@ val AgloseBridgeTest by testSuite {
       test("a page in the browser is answered with an address or closed") {
         bridge.start(fresh = false)
         val app = apps.single().first
-        app.answers["leaving pages"] =
+        app.answers["plugin inspect leaving pages"] =
           """{"pending":[{"id":3,"url":"https://a.example/","customTab":true}]}"""
-        app.answers["leaving close 3"] = """{"id":3,"url":"https://a.example/","open":0}"""
+        app.answers["plugin inspect leaving close 3"] =
+          """{"id":3,"url":"https://a.example/","open":0}"""
         assertContains(result("""{"cmd":"browser"}"""), """"mode":"script"""")
         app.sent.clear()
         assertContains(result("""{"cmd":"browser","url":"app://back"}"""), """"to":"app://back"""")
-        assertEquals(listOf("leaving pages", "open app://back", "leaving close 3"), app.sent)
+        assertEquals(
+          listOf(
+            "plugin inspect leaving pages",
+            "open app://back",
+            "plugin inspect leaving close 3",
+          ),
+          app.sent,
+        )
         app.sent.clear()
         result("""{"cmd":"browser","cancel":true,"answer":3}""")
-        assertEquals(listOf("leaving pages", "leaving close 3", "home", "resume"), app.sent)
+        assertEquals(
+          listOf(
+            "plugin inspect leaving pages",
+            "plugin inspect leaving close 3",
+            "home",
+            "resume",
+          ),
+          app.sent,
+        )
         app.failures["open app://no"] = "open: no activity in app handles app://no"
         app.sent.clear()
         assertContains(error("""{"cmd":"browser","url":"app://no"}"""), "no activity")
-        assertTrue("leaving close 3" !in app.sent, "the page stays open")
+        assertTrue("plugin inspect leaving close 3" !in app.sent, "the page stays open")
         assertContains(error("""{"cmd":"browser","cancel":true,"answer":9}"""), "no page 9")
       }
 
       test("a share is answered with one of its targets") {
         bridge.start(fresh = false)
         val app = apps.single().first
-        app.answers["leaving share"] = """{"keep":true,"share":{"id":1,"text":"hi"}}"""
-        app.answers["leaving share to Text%20app"] = """{"keep":true,"share":null}"""
+        app.answers["plugin inspect leaving share"] =
+          """{"keep":true,"share":{"id":1,"text":"hi"}}"""
+        app.answers["plugin inspect leaving share to Text%20app"] = """{"keep":true,"share":null}"""
         assertEquals(
           """{"policy":"sheet","drawn":false,"sheet":{"id":1,"text":"hi"}}""",
           result("""{"cmd":"share"}"""),
@@ -2807,7 +2831,7 @@ private class AgloseBridgeFakeApp(override val pid: Long) : AgloseApp {
     }
     return when {
       line == "ping" -> "pong"
-      line.startsWith("app-control restore ") -> "{}"
+      line.startsWith("plugin inspect app-control restore ") -> "{}"
       line.startsWith("ui find enabled=true") ->
         """{"count":5,"nodes":[
             {"id":"v1","bounds":[0,0,822,1782],"role":"FrameLayout","clickable":false,"enabled":true},

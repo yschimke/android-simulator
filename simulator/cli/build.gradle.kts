@@ -256,6 +256,7 @@ dependencies {
   add("apksimPlugins", project(":simulator-apksim-plugin-host"))
   add("apksimPlugins", project(":simulator-apksim-plugin-inspect"))
   add("apksimPlugins", project(":simulator-apksim-plugin-play-services"))
+  add("apksimPlugins", project(":simulator-apksim-plugin-privacy"))
   add("apksimPlugins", project(":simulator-apksim-plugin-watch-face-push"))
   add("apksimPlugins", project(":simulator-apksim-plugin-wear-renderers"))
   add("apksimPlugins", project(":simulator-apksim-plugin-wff-runtime"))

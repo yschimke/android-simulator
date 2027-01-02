@@ -542,7 +542,7 @@ internal class AgloseBridge(
         "clear" -> "strictmode clear"
         else -> throw IllegalArgumentException("strictMode op is list, clear or enable, not $op")
       }
-    val answer = Json.parseToJsonElement(app.command(command)).jsonObject
+    val answer = Json.parseToJsonElement(app.plugin(AgloseInspect.PLUGIN, command)).jsonObject
     if (request.string("op") == "clear") return buildJsonObject { put("cleared", true) }
     return JsonObject(mapOf("enabled" to answer.getValue("on")) + (answer - "on"))
   }
@@ -1228,10 +1228,10 @@ internal class AgloseBridge(
           // `theme`, `leaks` and `strictMode`. A plugin makes a start cold, as the Play services
           // do.
           (if (playServices || marked || STRICT in rest || AgloseLeaks.DETECT in rest)
-            listOf(PLUGIN, plugin("inspect").path)
+            listOf(PLUGIN, plugin(AgloseInspect.PLUGIN).path)
           else emptyList()) +
           (value(AgloseHost.FLAG)?.let {
-            listOf(PLUGIN, plugin(AgloseHost.PLUGIN).path, PLUGIN_OPTION, "host.dir=$it")
+            listOf(PLUGIN, plugin(AgloseHost.PLUGIN).path, "--jvm", "-D${AgloseHost.DIR}=$it")
           } ?: emptyList()) +
           (if (WEAR_RENDERERS in rest) listOf(PLUGIN, plugin("wear-renderers").path)
           else emptyList()) +
@@ -1240,8 +1240,11 @@ internal class AgloseBridge(
           (if (ApkFormFactor.inspect(apk).isWatchFacePushClient && AgloseFacePush.takes(launcher))
             facePush(player = FACE_PLAYER in rest)
           else emptyList()) +
-          (if (STRICT in rest) listOf(PLUGIN_OPTION, "inspect.strict=true") else emptyList()) +
-          (if (marked) AglosePrivacy.options(place = "--location" in rest) else emptyList()) +
+          (if (STRICT in rest) listOf("--jvm", "-D${AgloseInspect.STRICT}=true") else emptyList()) +
+          (if (marked)
+            listOf(PLUGIN, plugin(AglosePrivacy.PLUGIN).path) +
+              AglosePrivacy.options(place = "--location" in rest)
+          else emptyList()) +
           // As the simulator: a component that names a process runs in it, started on first use.
           // A build from before the option runs them all in one, whatever is asked.
           (if (takes(launcher, PROCESSES)) listOf(PROCESSES, value(PROCESSES) ?: "declared")

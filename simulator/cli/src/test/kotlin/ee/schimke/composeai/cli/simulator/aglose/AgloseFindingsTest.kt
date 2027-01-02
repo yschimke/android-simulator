@@ -61,9 +61,9 @@ val AgloseFindingsTest by testSuite {
       }
 
       test("strictMode is asked of apksim, in the simulator's words") {
-        app.answers["strictmode"] =
+        app.answers["plugin inspect strictmode"] =
           """{"on":true,"total":2,"violations":[{"type":"DiskReadViolation"}]}"""
-        app.answers["strictmode clear"] = """{"on":true,"total":0,"violations":[]}"""
+        app.answers["plugin inspect strictmode clear"] = """{"on":true,"total":0,"violations":[]}"""
         start()
         val answer = result("""{"cmd":"strictMode"}""")
         assertEquals(setOf("enabled", "total", "violations"), answer.keys)

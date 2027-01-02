@@ -18,7 +18,7 @@ import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
-import dev.apksim.plugin.ActivityResultHandler.ResultCallback;
+import dev.apksim.plugin.ActivityHandler;
 import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.PluginContext;
 import java.io.File;
@@ -45,11 +45,14 @@ import org.json.JSONObject;
 /**
  * Tells the bridge what the app asks of the system that a desktop does: open a link, write a mail, share, pick a file or
  * a place to save one, use the camera, and what the app copies. Each is a line {@value #MARK} and JSON on stderr, in the shape of the
- * simulator's own events. {@code hostpick} answers a picker, and {@code hostclip} sets the clipboard.
+ * simulator's own events. {@code plugin host pick} answers a picker, and {@code plugin host clip} sets the clipboard.
  */
 public final class HostPlugin implements ApksimPlugin {
   /** AgloseHost.MARK reads it. */
   static final String MARK = "[host] ";
+
+  /** The system property that says where the files of a share are copied to. AgloseHost sets it. */
+  static final String DIR = "composeai.simulator.hostDir";
 
   private static final Set<String> LINKS = Set.of("http", "https", "mailto", "tel", "sms", "smsto");
   private static final Set<String> OPENS = Set.of(Intent.ACTION_VIEW, Intent.ACTION_SENDTO, Intent.ACTION_DIAL);
@@ -63,53 +66,51 @@ public final class HostPlugin implements ApksimPlugin {
   private final PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.err), true, StandardCharsets.UTF_8);
 
   /** A picker that waits for its answer; on the main thread only. */
-  private record Picker(String kind, Intent intent, ResultCallback callback) {}
+  private record Picker(String kind, Intent intent, ActivityHandler.Result result) {}
 
   private final Map<Integer, Picker> waiting = new HashMap<>();
   private int lastPicker;
   private int lastShare;
-  private PluginContext context;
   private Application app;
 
   @Override
-  public String id() {
-    return "host";
-  }
-
-  /** After the others, whose activities (Google's sign-in, Play Store) are not the computer's. */
-  @Override
-  public int order() {
-    return 100;
-  }
-
-  @Override
   public void onInstall(PluginContext context) {
-    this.context = context;
     app = context.application();
-    context.addActivityResultHandler(this::started);
-    context.addCommand("hostpick", this::answer);
-    context.addCommand("hostclip", this::clip);
+    context.addActivity(this::takes, this::started);
+    context.addCommand(this::command);
     ClipboardManager clipboard = app.getSystemService(ClipboardManager.class);
     clipboard.addPrimaryClipChangedListener(() -> copied(clipboard));
     watchCameras(app.getSystemService(CameraManager.class));
   }
 
-  private boolean started(Activity from, Intent intent, ResultCallback callback) {
+  private boolean takes(Intent intent) {
     String action = intent.getAction();
     if (action == null || intent.getComponent() != null) return false;
-    String scheme = intent.getScheme() == null ? "" : intent.getScheme().toLowerCase(java.util.Locale.ROOT);
-    String kind = pickerKind(action, scheme);
-    boolean share = SHARES.contains(action);
-    if (kind == null && !share && !(OPENS.contains(action) && LINKS.contains(scheme))) return false;
-    if (isTheApps(intent)) return false;
+    String scheme = scheme(intent);
+    return (pickerKind(action, scheme) != null || SHARES.contains(action) || OPENS.contains(action) && LINKS.contains(scheme)) && !isTheApps(intent);
+  }
+
+  private void started(Activity from, Intent intent, ActivityHandler.Result result) {
+    String kind = pickerKind(intent.getAction(), scheme(intent));
     if (kind != null) {
-      pick(kind, intent, callback);
-    } else {
-      if (share) share(intent);
-      else say(handoff(intent));
-      callback.deliver(Activity.RESULT_CANCELED, null);
+      pick(kind, intent, result);
+      return;
     }
-    return true;
+    if (SHARES.contains(intent.getAction())) share(intent);
+    else say(handoff(intent));
+    result.set(Activity.RESULT_CANCELED, null);
+  }
+
+  private static String scheme(Intent intent) {
+    return intent.getScheme() == null ? "" : intent.getScheme().toLowerCase(java.util.Locale.ROOT);
+  }
+
+  private String command(String[] args) throws IOException {
+    return switch (args.length == 0 ? "" : args[0]) {
+      case "pick" -> answer(args);
+      case "clip" -> clip(args);
+      default -> "usage: plugin host pick|clip ...";
+    };
   }
 
   /** Whether the app has an activity of its own for it, which apksim then starts. */
@@ -184,7 +185,7 @@ public final class HostPlugin implements ApksimPlugin {
 
   /** A copy of the file at {@code from}, by the name its provider gives it, where the shell may read it. */
   private Path copy(Uri from, int share, int index) throws IOException {
-    Path folder = Path.of(context.options().getOrDefault("dir", System.getProperty("java.io.tmpdir")), "shared-" + share + "-" + index);
+    Path folder = Path.of(System.getProperty(DIR, System.getProperty("java.io.tmpdir")), "shared-" + share + "-" + index);
     Files.createDirectories(folder);
     Path to = folder.resolve(name(from));
     try (InputStream in = app.getContentResolver().openInputStream(from)) {
@@ -222,9 +223,9 @@ public final class HostPlugin implements ApksimPlugin {
     };
   }
 
-  private void pick(String kind, Intent intent, ResultCallback callback) {
+  private void pick(String kind, Intent intent, ActivityHandler.Result result) {
     int id = ++lastPicker;
-    waiting.put(id, new Picker(kind, intent, callback));
+    waiting.put(id, new Picker(kind, intent, result));
     JSONObject event = new JSONObject();
     put(event, "event", "pick");
     put(event, "waiting", true);
@@ -237,11 +238,11 @@ public final class HostPlugin implements ApksimPlugin {
   }
 
   /**
-   * {@code hostpick ID cancel}, or {@code hostpick ID [FILE...]}, each file's path in base64. With none, a picker of a
+   * {@code pick ID cancel}, or {@code pick ID [FILE...]}, each file's path in base64. With none, a picker of a
    * place gets one in Download. Answers {@code picked}, and the document's id for a file to save.
    */
   private String answer(String[] args) throws IOException {
-    if (args.length < 2) return "usage: hostpick ID [cancel | BASE64-PATH...]";
+    if (args.length < 2) return "usage: plugin host pick ID [cancel | BASE64-PATH...]";
     Picker picker = waiting.get(Integer.parseInt(args[1]));
     if (picker == null) return "error: no picker " + args[1] + " is waiting";
     List<String> given = Arrays.asList(args).subList(2, args.length);
@@ -255,7 +256,7 @@ public final class HostPlugin implements ApksimPlugin {
     for (String path : given) {
       Path file = Path.of(new String(Base64.getDecoder().decode(path), StandardCharsets.UTF_8));
       if (!Files.isReadable(file)) return "error: cannot read " + file;
-      files.add(context.share(file));
+      files.add(document(file));
     }
     Intent result = new Intent().addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
     if (files.size() == 1) result.setData(files.get(0));
@@ -264,6 +265,14 @@ public final class HostPlugin implements ApksimPlugin {
     for (Uri more : files.subList(1, files.size())) clip.addItem(new ClipData.Item(more));
     result.setClipData(clip);
     return deliver(args[1], picker, result, "picked");
+  }
+
+  /** A document of the device's storage that is {@code file}, by a link in a hidden folder there: nothing is copied. */
+  private static Uri document(Path file) throws IOException {
+    Path storage = Environment.getExternalStorageDirectory().toPath();
+    Path folder = Files.createDirectories(storage.resolve(".picked").resolve(java.util.UUID.randomUUID().toString()));
+    Path link = Files.createSymbolicLink(folder.resolve(file.getFileName().toString()), file.toAbsolutePath());
+    return DocumentsContract.buildDocumentUri(DOCUMENTS, "primary:" + storage.relativize(link));
   }
 
   private String place(String id, Picker picker) throws IOException {
@@ -285,7 +294,7 @@ public final class HostPlugin implements ApksimPlugin {
 
   private String deliver(String id, Picker picker, Intent result, String answer) {
     waiting.remove(Integer.parseInt(id));
-    picker.callback.deliver(result == null ? Activity.RESULT_CANCELED : Activity.RESULT_OK, result);
+    picker.result.set(result == null ? Activity.RESULT_CANCELED : Activity.RESULT_OK, result);
     return answer;
   }
 
@@ -338,9 +347,9 @@ public final class HostPlugin implements ApksimPlugin {
     say(event);
   }
 
-  /** {@code hostclip BASE64}: apksim's own `clipboard set` takes one line. */
+  /** {@code clip BASE64}: apksim's own `clipboard set` takes one line. */
   private String clip(String[] args) {
-    if (args.length != 2) return "usage: hostclip BASE64-TEXT";
+    if (args.length != 2) return "usage: plugin host clip BASE64-TEXT";
     String text = new String(Base64.getDecoder().decode(args[1]), StandardCharsets.UTF_8);
     app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("desktop", text));
     return "ok";

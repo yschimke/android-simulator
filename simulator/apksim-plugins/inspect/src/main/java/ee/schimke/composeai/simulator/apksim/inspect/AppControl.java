@@ -47,11 +47,6 @@ final class AppControl {
     app.registerActivityLifecycleCallbacks(new Front());
   }
 
-  /** Whether [a] changes what the app shows: {@link dev.apksim.plugin.CommandHandler#changesApp}. */
-  static boolean changesApp(String[] a) {
-    return a.length > 1 && !a[1].equals("state") && !a[1].equals("components");
-  }
-
   static String command(String[] a, Application app) throws Exception {
     if (a.length == 2) {
       switch (a[1]) {
@@ -203,8 +198,11 @@ final class AppControl {
   private static void turnScreen(Application app, boolean on) throws ReflectiveOperationException {
     PowerManager power = app.getSystemService(PowerManager.class);
     if (power.isInteractive() == on) return;
-    Class<?> shadow = Class.forName("org.robolectric.shadows.ShadowPowerManager");
-    Object of = Class.forName("org.robolectric.shadow.api.Shadow").getMethod("extract", Object.class).invoke(null, power);
+    // The one thing here that is no Android API: apksim has no command for the display's power, and hides these classes
+    // from a plugin's own loader.
+    ClassLoader framework = PowerManager.class.getClassLoader();
+    Class<?> shadow = Class.forName("org.robolectric.shadows.ShadowPowerManager", true, framework);
+    Object of = Class.forName("org.robolectric.shadow.api.Shadow", true, framework).getMethod("extract", Object.class).invoke(null, power);
     shadow.getMethod("turnScreenOn", boolean.class).invoke(of, on);
     app.sendBroadcast(new Intent(on ? Intent.ACTION_SCREEN_ON : Intent.ACTION_SCREEN_OFF).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY));
   }
