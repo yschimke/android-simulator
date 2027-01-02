@@ -555,7 +555,7 @@ public final class VirtualCamera {
     }
   }
 
-  private static void queue(ImageReader reader, Frame frame) {
+  static void queue(ImageReader reader, Frame frame) {
     synchronized (QUEUED) {
       ArrayDeque<Frame> queue = QUEUED.computeIfAbsent(reader, r -> new ArrayDeque<>());
       // A reader an app drains slowly keeps its newest frames, as a buffer queue does.

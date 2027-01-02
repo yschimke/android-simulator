@@ -16,8 +16,8 @@ import org.json.JSONObject;
  * sandbox, and the framework's setup of the application's resources, display and configuration.
  *
  * <p>With {@value #PROPERTY} set, the launch stops at the first point that needs the app: {@code
- * ApkAppLoader}'s manifest is asked for the app's {@code AppComponentFactory}, immediately before
- * the application is created through it. It sends {@code {"event":"standby"}} and waits for one
+ * ApkAppLoader}'s manifest is asked for the app's {@code Application} class, immediately before
+ * Robolectric loads it. It sends {@code {"event":"standby"}} and waits for one
  * line on stdin, {@code {"go":{<system properties>}}}: the data to restore, the moment the CLI
  * asked. No class of the app's has been loaded by then, so the CLI can still fill the overlay
  * directory the class path names. End of input instead of a line ends the JVM.

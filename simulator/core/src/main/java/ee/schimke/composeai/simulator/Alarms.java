@@ -1,6 +1,5 @@
 package ee.schimke.composeai.simulator;
 
-import ee.schimke.composeai.simulator.shadows.SimulatorShadowAlarmManager;
 import android.Manifest;
 import android.app.AlarmManager;
 import android.app.Application;
@@ -86,30 +85,16 @@ final class Alarms {
     }
   }
 
-  /** An alarm, with the context's {@code AlarmManager} that holds it. */
-  private static final class Held {
-    final SimulatorShadowAlarmManager owner;
-    final ShadowAlarmManager.ScheduledAlarm alarm;
-
-    Held(SimulatorShadowAlarmManager owner, ShadowAlarmManager.ScheduledAlarm alarm) {
-      this.owner = owner;
-      this.alarm = alarm;
-    }
-  }
-
   /** Every alarm set through any context, soonest first on its own clock. */
-  private static List<Held> scheduled() {
+  private List<ShadowAlarmManager.ScheduledAlarm> scheduled() {
     long elapsed = SystemClock.elapsedRealtime();
     long wall = SimulatorClock.nowMillis();
-    List<Held> all = new java.util.ArrayList<>();
-    for (SimulatorShadowAlarmManager owner : SimulatorShadowAlarmManager.all()) {
-      for (ShadowAlarmManager.ScheduledAlarm alarm : owner.getScheduledAlarms()) {
-        all.add(new Held(owner, alarm));
-      }
-    }
+    // Robolectric keeps one schedule for every context's AlarmManager, as a device does.
+    List<ShadowAlarmManager.ScheduledAlarm> all =
+        Shadow.<ShadowAlarmManager>extract(alarms).getScheduledAlarms();
     all.sort(
         java.util.Comparator.comparingLong(
-            h -> WorkTiming.alarmIn(h.alarm.type, h.alarm.triggerAtTime, elapsed, wall)));
+            alarm -> WorkTiming.alarmIn(alarm.type, alarm.triggerAtTime, elapsed, wall)));
     return all;
   }
 
@@ -118,13 +103,13 @@ final class Alarms {
     long elapsed = SystemClock.elapsedRealtime();
     long wall = SimulatorClock.nowMillis();
     long soonest = Long.MAX_VALUE;
-    for (Held held : scheduled()) {
-      long in = WorkTiming.alarmIn(held.alarm.type, held.alarm.triggerAtTime, elapsed, wall);
+    for (ShadowAlarmManager.ScheduledAlarm alarm : scheduled()) {
+      long in = WorkTiming.alarmIn(alarm.type, alarm.triggerAtTime, elapsed, wall);
       long baseWait = Math.max(0L, in);
       if (powerIdle != null) {
         long throttle =
             powerIdle.alarmThrottleRemainingMs(
-                isAllowWhileIdle(held.alarm), isAlarmClock(held.alarm), elapsed);
+                isAllowWhileIdle(alarm), isAlarmClock(alarm), elapsed);
         if (throttle == Long.MAX_VALUE) {
           // Deferred by Doze until the next maintenance window (which DeviceClock steps to).
           continue;
@@ -143,18 +128,18 @@ final class Alarms {
     int firedCount = 0;
     // Each firing changes the queue; take the soonest due one at a time.
     for (int guard = 0; guard < 100; guard++) {
-      Held due = null;
-      for (Held held : scheduled()) {
-        if (!WorkTiming.alarmDue(held.alarm.type, held.alarm.triggerAtTime, elapsed, wall)) {
+      ShadowAlarmManager.ScheduledAlarm due = null;
+      for (ShadowAlarmManager.ScheduledAlarm alarm : scheduled()) {
+        if (!WorkTiming.alarmDue(alarm.type, alarm.triggerAtTime, elapsed, wall)) {
           continue;
         }
         if (powerIdle != null
             && powerIdle.alarmDeferredReason(
-                    isAllowWhileIdle(held.alarm), isAlarmClock(held.alarm), elapsed)
+                    isAllowWhileIdle(alarm), isAlarmClock(alarm), elapsed)
                 != null) {
           continue;
         }
-        due = held;
+        due = alarm;
         break;
       }
       if (due == null) return firedCount;
@@ -164,22 +149,20 @@ final class Alarms {
     return firedCount;
   }
 
-  /** Takes [held] off the schedule (setting a repeating one again) and delivers it. */
-  private JSONObject fire(Held held, String why) {
-    ShadowAlarmManager.ScheduledAlarm alarm = held.alarm;
-    AlarmManager owner = held.owner.real();
+  /** Takes [alarm] off the schedule (setting a repeating one again) and delivers it. */
+  private JSONObject fire(ShadowAlarmManager.ScheduledAlarm alarm, String why) {
     boolean allowWhileIdle = isAllowWhileIdle(alarm);
     JSONObject described = describe(alarm, -1);
     if (alarm.operation != null) {
-      owner.cancel(alarm.operation);
+      alarms.cancel(alarm.operation);
       if (alarm.interval > 0) {
         long next = alarm.triggerAtTime + alarm.interval;
         long now = now(alarm.type);
         if (next <= now) next = now + alarm.interval;
-        owner.setRepeating(alarm.type, next, alarm.interval, alarm.operation);
+        alarms.setRepeating(alarm.type, next, alarm.interval, alarm.operation);
       }
     } else if (alarm.onAlarmListener != null) {
-      owner.cancel(alarm.onAlarmListener);
+      alarms.cancel(alarm.onAlarmListener);
     }
     if (powerIdle != null && "due".equals(why)) {
       powerIdle.recordAlarmFired(allowWhileIdle, SystemClock.elapsedRealtime());
@@ -230,7 +213,7 @@ final class Alarms {
   JSONObject command(JSONObject c) throws JSONException {
     if (c.has("exact")) setExact(c.getBoolean("exact"));
     if (c.has("fire")) {
-      List<Held> all = scheduled();
+      List<ShadowAlarmManager.ScheduledAlarm> all = scheduled();
       Object which = c.get("fire");
       int index = "next".equals(which) ? 0 : c.getInt("fire");
       if (index < 0 || index >= all.size()) {
@@ -240,8 +223,8 @@ final class Alarms {
       return fire(all.get(index), "command");
     }
     JSONArray list = new JSONArray();
-    List<Held> all = scheduled();
-    for (int i = 0; i < all.size(); i++) list.put(describe(all.get(i).alarm, i));
+    List<ShadowAlarmManager.ScheduledAlarm> all = scheduled();
+    for (int i = 0; i < all.size(); i++) list.put(describe(all.get(i), i));
     return new Protocol.Json()
         .put("alarms", list)
         .put("canScheduleExactAlarms", Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms())

@@ -226,34 +226,6 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
   }
 
   /**
-   * A device's panel has at least one display mode, its size at its refresh rate. Robolectric's
-   * default display reports none, and apps that pick the highest refresh rate ({@code
-   * getSupportedModes().maxOf { it.refreshRate }}, as Olauncher does) throw on the empty array.
-   */
-  static void displayModes(Application app) {
-    android.view.Display display =
-        app.getSystemService(android.hardware.display.DisplayManager.class)
-            .getDisplay(android.view.Display.DEFAULT_DISPLAY);
-    if (display == null || display.getSupportedModes().length > 0) return;
-    android.graphics.Point size = new android.graphics.Point();
-    display.getRealSize(size);
-    float rate = display.getRefreshRate() > 0 ? display.getRefreshRate() : 60f;
-    try {
-      java.lang.reflect.Method modeOf =
-          org.robolectric.shadows.ShadowDisplayManager.class.getDeclaredMethod(
-              "displayModeOf", int.class, int.class, int.class, float.class);
-      modeOf.setAccessible(true);
-      android.view.Display.Mode mode =
-          (android.view.Display.Mode)
-              modeOf.invoke(null, 1, Math.min(size.x, size.y), Math.max(size.x, size.y), rate);
-      org.robolectric.shadows.ShadowDisplayManager.setSupportedModes(
-          android.view.Display.DEFAULT_DISPLAY, mode);
-    } catch (ReflectiveOperationException | RuntimeException e) {
-      System.err.println("display: cannot set the display's modes: " + e);
-    }
-  }
-
-  /**
    * A device's primary shared volume is always among the user's external directories: {@code
    * Environment.isExternalStorageManager()} and {@code getExternalStorageDirectory} read the
    * first. Robolectric reports the directory but leaves the list empty unless a test adds one, so
@@ -693,10 +665,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       if (app.getApplicationInfo().processName == null) {
         app.getApplicationInfo().processName = app.getPackageName();
       }
-      // Patch targetSdkVersion and predictive-back opt-in/opt-out flags before Alarms.grantExact,
-      // AppSettings, manifest ContentProviders, and Application.onCreate() run, so API-gated
-      // checks see the APK's real targetSdkVersion rather than Robolectric's default 23.
-      Permissions.applyTargetSdk(app);
+      // The predictive-back opt-in/opt-out flags, before the app's providers and onCreate.
       BackOptIn.apply(app);
       hostAbis();
       lenientTracing();
@@ -747,7 +716,6 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       multitouch(app);
       inputMethod(app);
       androidId(app);
-      displayModes(app);
       userUnlocked(app);
       // As on a device: unbindService does not call onServiceDisconnected. Robolectric's default
       // does, and a connection that unbinds in onServiceDisconnected (androidx.wear's

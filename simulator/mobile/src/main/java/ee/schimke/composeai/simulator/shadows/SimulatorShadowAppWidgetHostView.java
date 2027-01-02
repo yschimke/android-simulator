@@ -8,11 +8,9 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowViewGroup;
 
 /**
- * Lets {@code AppWidgetHostView} be itself. Robolectric's shadow replaces its {@code
- * updateAppWidget} with a plain inflate, which skips what a launcher's host view does and {@link
- * WidgetHost} relies on: picking a responsive {@code RemoteViews}' layout by the view's size,
- * reapplying over the views it has, the interaction handler that routes taps, the collection
- * adapters (which need the host view as their root) and the error view. Added to the shadow map by
+ * Lets {@code AppWidgetHostView} be itself. Robolectric's shadow runs the framework's {@code
+ * updateAppWidget} but replaces {@code setAppWidget}, so a widget gets neither the default padding
+ * nor the provider's label as its content description that a launcher's host view gives it. Added to the shadow map by
  * {@link SimulatorSandbox} in place of Robolectric's.
  */
 @Implements(AppWidgetHostView.class)

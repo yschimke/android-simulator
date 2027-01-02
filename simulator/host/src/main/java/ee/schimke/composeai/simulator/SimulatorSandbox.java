@@ -10,8 +10,6 @@ import ee.schimke.composeai.simulator.shadows.ShadowLocalStorage;
 import ee.schimke.composeai.simulator.shadows.ShadowPlatformStorage;
 import ee.schimke.composeai.simulator.shadows.ShadowWearHapticFeedbackConstants;
 import ee.schimke.composeai.simulator.shadows.gms.ShadowWearable;
-import ee.schimke.composeai.simulator.shadows.SimulatorShadowActivityClient;
-import ee.schimke.composeai.simulator.shadows.SimulatorShadowAlarmManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowAppFunctionManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowAppWidgetHostView;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowAppWidgetHost;
@@ -152,7 +150,6 @@ public final class SimulatorSandbox {
                 // closeProfileProxy releases the caller's handle, not the A2DP/HEADSET service.
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowBluetoothAdapter.class,
                 SimulatorShadowResultReceiver.class,
-                SimulatorShadowActivityClient.class,
                 SimulatorShadowAppWidgetManager.class,
                 SimulatorShadowAppWidgetHost.class,
                 SimulatorShadowAppWidgetHostView.class,
@@ -196,7 +193,6 @@ public final class SimulatorSandbox {
                 SimulatorShadowRemoteViewsAdapter.class,
                 SimulatorShadowCompanionDeviceManager.class,
                 SimulatorShadowTextToSpeech.class,
-                SimulatorShadowAlarmManager.class,
                 SimulatorShadowJobScheduler.class,
                 // canUseFullScreenIntent from the app's settings (AppSettings).
                 SimulatorShadowNotificationManager.class,

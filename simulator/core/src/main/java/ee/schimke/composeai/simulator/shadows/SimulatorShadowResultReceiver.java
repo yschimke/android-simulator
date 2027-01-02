@@ -10,12 +10,9 @@ import org.robolectric.shadows.ShadowResultReceiver;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 /**
- * {@code ResultReceiver.send} as on a device. Robolectric's shadow calls the receiver's own {@code
- * onReceiveResult}, which is right for the instance the app made but not for a copy that went
- * through a {@code Parcel}: the copy is a plain {@code ResultReceiver} that forwards over its binder
- * to the original, and under Robolectric's shadow its result was dropped. {@code
- * RemoteActivityHelper} parcels its receiver before handing it over, so a remote activity launch
- * never completed. The framework's own {@code send} handles both. Added to the shadow map by {@link
+ * {@code ResultReceiver.send} as on a device: a receiver made with a {@code Handler} gets its
+ * result there, later. Robolectric's shadow calls {@code onReceiveResult} at once, on the sender's
+ * thread, ignoring the handler. Added to the shadow map by {@link
  * SimulatorSandbox}.
  */
 @Implements(ResultReceiver.class)

@@ -44,6 +44,12 @@ val AppSettingsSuite by
     )
   }
 
+/** The app's alarms ([Alarms]), over the one schedule Robolectric keeps for every context. */
+val AlarmsSuite by
+  testSuite(testConfig = simulatorShadows) {
+    robolectricTestSuite<AlarmsTests>("API 35", testConfig = TestConfig.robolectric { sdk = 35 })
+  }
+
 /**
  * [DeviceStorage]: `StorageManager` answers as a device with one primary internal volume — the
  * platform's `getUuidForPath` on the `mount` service, and the volume list Robolectric shadows

@@ -193,7 +193,8 @@ The probes found five simulator bugs, all fixed:
   own `onReceiveResult`. `RemoteActivityHelper` parcels its receiver before handing it over, and
   the copy is a plain `ResultReceiver` that forwards over its binder, so the result was dropped
   and the launch's future never completed. `SimulatorShadowResultReceiver` runs the framework's
-  `send`.
+  `send`. Robolectric 4.19 forwards a parcelled receiver's result too; the shadow stays for a
+  receiver with a `Handler`, whose result Robolectric delivers at once instead of posting it.
 - **A shadow parameter typed `Object[]`.** Robolectric matches a `@ClassName` parameter only when
   it is declared `Object`, so `ShadowGoogleApiAvailability` never applied.
 - **`com.google.wear.Sdk`.** With `android.hardware.type.watch` reported, androidx.wear reads the

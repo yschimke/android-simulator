@@ -84,16 +84,11 @@ public final class ApkAppLoader implements Runnable {
            */
           @Override
           public String getApplicationName() {
+            // The last moment before the app's own classes: a standby waits here.
+            Standby.awaitGo();
             ApplicationInfo info = parsed();
             String name = info.className != null ? info.className : Application.class.getName();
             return TestRunnerApplication.runnerApplication(name, info.packageName);
-          }
-
-          @Override
-          public String getAppComponentFactory() {
-            // The last moment before the app's own classes: a standby waits here.
-            Standby.awaitGo();
-            return parsed().appComponentFactory;
           }
 
           /** Parsed on first use, inside application setup, once Robolectric is configured. */
@@ -106,7 +101,6 @@ public final class ApkAppLoader implements Runnable {
                           "callParsePackage",
                           ReflectionHelpers.ClassParameter.from(Path.class, apk)),
                       "applicationInfo");
-              Permissions.apkTargetSdk = parsed.targetSdkVersion;
             }
             return parsed;
           }
@@ -136,10 +130,8 @@ public final class ApkAppLoader implements Runnable {
     // which Robolectric leaves null, causing NPEs in Firebase Crashlytics init on API 35+.
     initProfilingServiceManager();
     sandbox.getTestEnvironment().setUpApplicationState("simulator", configuration, manifest);
-    manifest.getAppComponentFactory(); // Parses the APK, if setup did not: its target SDK.
 
     Application application = RuntimeEnvironment.getApplication();
-    Permissions.applyTargetSdk(application);
     BackOptIn.apply(application);
     ActivityInfo info = firstActivity(application);
     String name = info.targetActivity != null ? info.targetActivity : info.name;
