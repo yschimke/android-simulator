@@ -1,7 +1,7 @@
 # Robolectric gaps found running third-party launchers
 
 Found while running F-Droid launchers (KISS, Fossify Launcher, Olauncher, Discreet Launcher,
-TinyBit Launcher, Kvaesitso) as the simulator's home app (`--home`). Each is worked around in
+TinyBit Launcher, Kvaesitso) as the simulator's home app (`--home`). Each is, or was, worked around in
 android-simulator; each would ideally be fixed in Robolectric (found on 4.18.1, SDK 36), where every
 Robolectric user gets the fix. Ordered by how likely an upstream fix is to be accepted.
 
@@ -17,8 +17,8 @@ Robolectric user gets the fix. Ordered by how likely an upstream fix is to be ac
   `supportedModes`. A test only gets one if it calls `ShadowDisplayManager.setSupportedModes`.
 - **Suggested fix:** seed the default display, and each display `addDisplay` creates, with one mode
   of its real size at `getRefreshRate()` (60 Hz). Also update that mode on `changeDisplay`.
-- **Workaround here:** `SimulatorTestEnvironment.displayModes` calls `setSupportedModes` at
-  startup.
+- **Fixed in 4.19:** every display reports a mode of its size and refresh rate, so the workaround
+  here is gone.
 
 ### 2. `Environment.isExternalStorageManager()` throws `ArrayIndexOutOfBoundsException`
 

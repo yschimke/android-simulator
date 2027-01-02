@@ -59,8 +59,7 @@ private class SettingsFixture {
   fun close() {
     System.clearProperty(AppFiles.RESTORE_PROPERTY)
     AppSettings.forgetChannels()
-    Permissions.apkTargetSdk = 0
-    // Static in Robolectric's shadow, and not reset between tests as of 4.19-beta-1.
+    // Static in Robolectric's shadow, and not reset between tests as of 4.19.
     shadowOf(app.packageManager).setCanRequestPackageInstalls(false)
   }
 }
@@ -120,7 +119,7 @@ internal class AppSettingsTests :
         testSuite("notifications") {
           test("are off while POST_NOTIFICATIONS is denied") {
             // An APK targeting Android 13 or later, which a device gates on the grant.
-            Permissions.apkTargetSdk = 35
+            app.applicationInfo.targetSdkVersion = 35
             settings.set(Setting.NOTIFICATIONS, true)
             assertTrue(notifications.areNotificationsEnabled())
 
@@ -143,7 +142,7 @@ internal class AppSettingsTests :
           }
 
           test("a saved switch survives a denied permission") {
-            Permissions.apkTargetSdk = 35
+            app.applicationInfo.targetSdkVersion = 35
             settings.set(Setting.NOTIFICATIONS, true)
             shadowOf(app).denyPermissions(POST)
             assertFalse(notifications.areNotificationsEnabled())
@@ -159,7 +158,7 @@ internal class AppSettingsTests :
           }
 
           test("the switch keeps the permission model in step") {
-            Permissions.apkTargetSdk = 35
+            app.applicationInfo.targetSdkVersion = 35
             val permissions = Permissions(app, Protocol.create()) { _, _, _, _ -> }
             settings.grantsThrough(permissions)
             permissions.command(JSONObject().put("deny", POST))

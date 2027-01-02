@@ -3,6 +3,7 @@ package ee.schimke.composeai.simulator;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -20,7 +21,11 @@ import android.hardware.camera2.CameraMetadata;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.TotalCaptureResult;
 import android.hardware.camera2.params.StreamConfigurationMap;
+import android.media.Image;
+import android.media.ImageReader;
 import android.util.Size;
+import ee.schimke.composeai.simulator.shadows.SimulatorShadowImageReader;
+import ee.schimke.composeai.simulator.shadows.SimulatorShadowImageReaderSurfaceImage;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
@@ -82,6 +87,21 @@ public class VirtualCameraTest {
   @Test
   public void aPreviewFrameIsNv21() {
     assertEquals(320 * 240 * 3 / 2, VirtualCamera.bytes(320, 240, ImageFormat.NV21, false).length);
+  }
+
+  /** An app that falls behind its camera skips to the newest frame, and then none waits. */
+  @Test
+  @Config(shadows = {SimulatorShadowImageReader.class, SimulatorShadowImageReaderSurfaceImage.class})
+  public void theLatestImageIsTheNewestFrame() {
+    try (ImageReader reader = ImageReader.newInstance(64, 48, ImageFormat.YUV_420_888, 3)) {
+      for (long timestamp = 1; timestamp <= 3; timestamp++) {
+        VirtualCamera.queue(reader, VirtualCamera.render(reader, false, timestamp));
+      }
+      try (Image latest = reader.acquireLatestImage()) {
+        assertEquals(3, latest.getTimestamp());
+      }
+      assertNull(reader.acquireLatestImage());
+    }
   }
 
   /**

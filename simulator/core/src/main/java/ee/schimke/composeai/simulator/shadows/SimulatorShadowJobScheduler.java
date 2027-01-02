@@ -19,9 +19,9 @@ import org.robolectric.annotation.RealObject;
 import org.robolectric.shadows.ShadowJobScheduler;
 
 /**
- * Robolectric's {@code JobSchedulerImpl} shadow, with every instance known: as with {@link
- * SimulatorShadowAlarmManager}, each context's scheduler keeps its own jobs, where a device has
- * one job scheduler. {@link Jobs} goes through all of them. Also enforces Android 14 (API 34+)
+ * Robolectric's {@code JobSchedulerImpl} shadow, with every instance known: an app
+ * gets a scheduler for each namespace it uses ({@code JobScheduler.forNamespace}), which lists only
+ * that namespace's jobs, and {@link Jobs} goes through all of them. Also enforces Android 14 (API 34+)
  * {@code ACCESS_NETWORK_STATE} checks when scheduling jobs with network constraints. Added to the
  * shadow map by {@link SimulatorSandbox}.
  */

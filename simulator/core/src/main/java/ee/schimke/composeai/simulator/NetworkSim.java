@@ -645,60 +645,14 @@ public final class NetworkSim {
     network.info = info(legacyType(t), t == Transport.CELLULAR ? networkType() : 0, true);
   }
 
-  /**
-   * A legacy {@code NetworkInfo}, named as a device names it ({@code WIFI}, {@code MOBILE} /
-   * {@code LTE}); Robolectric's leaves the names null.
-   */
+  /** A legacy {@code NetworkInfo}, which Robolectric names as a device does ({@code WIFI}, {@code LTE}). */
   static NetworkInfo info(int type, int subtype, boolean connected) {
-    NetworkInfo info =
-        ShadowNetworkInfo.newInstance(
-            connected ? NetworkInfo.DetailedState.CONNECTED : NetworkInfo.DetailedState.DISCONNECTED,
-            type,
-            subtype,
-            true,
-            connected ? NetworkInfo.State.CONNECTED : NetworkInfo.State.DISCONNECTED);
-    // Robolectric's shadow answers type and state; the names are the framework's own fields.
-    for (String[] field :
-        new String[][] {{"mTypeName", typeName(type)}, {"mSubtypeName", subtypeName(subtype)}}) {
-      try {
-        java.lang.reflect.Field f = NetworkInfo.class.getDeclaredField(field[0]);
-        f.setAccessible(true);
-        f.set(info, field[1]);
-      } catch (ReflectiveOperationException | RuntimeException e) {
-        // Left unnamed.
-      }
-    }
-    return info;
-  }
-
-  private static String typeName(int type) {
-    switch (type) {
-      case ConnectivityManager.TYPE_MOBILE:
-        return "MOBILE";
-      case ConnectivityManager.TYPE_ETHERNET:
-        return "ETHERNET";
-      case ConnectivityManager.TYPE_VPN:
-        return "VPN";
-      case ConnectivityManager.TYPE_BLUETOOTH:
-        return "BLUETOOTH";
-      default:
-        return "WIFI";
-    }
-  }
-
-  private static String subtypeName(int subtype) {
-    switch (subtype) {
-      case TelephonyManager.NETWORK_TYPE_NR:
-        return "NR";
-      case TelephonyManager.NETWORK_TYPE_LTE:
-        return "LTE";
-      case TelephonyManager.NETWORK_TYPE_HSPAP:
-        return "HSPA+";
-      case TelephonyManager.NETWORK_TYPE_EDGE:
-        return "EDGE";
-      default:
-        return "";
-    }
+    return ShadowNetworkInfo.newInstance(
+        connected ? NetworkInfo.DetailedState.CONNECTED : NetworkInfo.DetailedState.DISCONNECTED,
+        type,
+        subtype,
+        true,
+        connected ? NetworkInfo.State.CONNECTED : NetworkInfo.State.DISCONNECTED);
   }
 
   /** Adds [capability] where the simulated SDK has it; a newer one is out of range and skipped. */

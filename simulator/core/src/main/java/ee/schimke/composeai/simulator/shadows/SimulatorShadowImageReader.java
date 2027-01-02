@@ -8,9 +8,9 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowNativeImageReader;
 import org.robolectric.util.ReflectionHelpers;
-import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 /**
  * Robolectric's native {@code ImageReader}, plus the frames a camera gives it ({@link
@@ -43,39 +43,15 @@ public class SimulatorShadowImageReader extends ShadowNativeImageReader {
   }
 
   /**
-   * The platform's {@code acquireLatestImage}, with its drain loop bounded by {@code maxImages}.
-   * The platform acquires until the queue reports no buffer, but Robolectric's native reader can
-   * keep reporting one: a Flutter texture's 1x1 {@code PRIVATE} reader (a platform view's, such as
-   * a map) gave a new image on every acquire, so the loop never ended, the main thread drew nothing
-   * more and the images' memory grew until the process was killed. A queue holds at most {@code
-   * maxImages} buffers, so a reader that behaves still drains to its latest frame.
+   * What {@code acquireLatestImage} drains the queue with. Robolectric's answers that there is never
+   * a newer image, since its native reader keeps one; a camera's frames do queue up here, so the
+   * platform's takes the next of those, and none when none waits.
    */
   @Implementation
-  protected Image acquireLatestImage() {
-    Image image = reader.acquireNextImage();
-    if (image == null) return null;
-    try {
-      for (int i = 1; i < Math.max(1, reader.getMaxImages()); i++) {
-        Image next = ReflectionHelpers.callInstanceMethod(reader, "acquireNextImageNoThrowISE");
-        if (next == null) break;
-        image.close();
-        image = next;
-      }
-      Image result = image;
-      image = null;
-      return result;
-    } finally {
-      if (image != null) image.close();
-      // A MultiResolutionImageReader's part (API 31 on) flushes its siblings, as the platform's.
-      Object parent =
-          RuntimeEnvironment.getApiLevel() >= 31
-              ? ReflectionHelpers.getField(reader, "mParent")
-              : null;
-      if (parent != null) {
-        ReflectionHelpers.callInstanceMethod(
-            parent, "flushOther", ClassParameter.from(ImageReader.class, reader));
-      }
-    }
+  @Override
+  protected Image acquireNextImageNoThrowISE() {
+    if (!VirtualCamera.fedByCamera(reader)) return super.acquireNextImageNoThrowISE();
+    return Shadow.directlyOn(reader, ImageReader.class, "acquireNextImageNoThrowISE");
   }
 
   /** {@code nativeImageSetup(Image)}: API 28–32, and 34 on. */

@@ -362,9 +362,10 @@ public final class Navigator {
    * The default display's configuration changed to [config] (a resize, rotation, fold or density
    * change): [top] gets it through {@code onConfigurationChanged} when its manifest {@code
    * configChanges} covers the change, and is otherwise re-created, keeping what a configuration
-   * change keeps. Robolectric's {@code configurationChange} re-creates through the activity's
-   * no-argument constructor, past the app's factory, so for an app with a factory (Metro, Dagger,
-   * Koin: constructor injection) an unhandled change re-creates through the factory here instead.
+   * change keeps. For an app with a factory of its own (androidx.core's, Metro, Dagger, Koin) an
+   * unhandled change goes through {@link #relaunch}, which also keeps the orientation the app asked
+   * for and closes the old activity's leftover windows; Robolectric's {@code configurationChange}
+   * uses the factory too, but does neither.
    */
   void defaultDisplayChanged(Entry top, Configuration config, DisplayMetrics metrics) {
     if (!top.system && factory().getClass() != AppComponentFactory.class) {
@@ -486,51 +487,8 @@ public final class Navigator {
 
   /** Drains what the app started or stopped since the last cycle, and reaps finished components. */
   void pump() {
-    withoutHeldMainLooper(
-        () -> {
-          pumpStarts();
-          syncFocus();
-        });
-  }
-
-  /**
-   * Runs [task] on the main thread without tripping {@code TestLooperManager}'s single-holder
-   * check. When Espresso's {@code Interrogator} executes a posted {@code cycleNow()} message via
-   * {@code TestLooperManager.execute()} on API 36+, the main looper is in {@code
-   * TestLooperManager.sHeldLoopers}, so any Robolectric {@code ActivityController} call inside
-   * {@link #pump} ({@code visible()}, {@code resume()}, {@code windowFocusChanged()}) that invokes
-   * {@code ShadowPausedLooper.idleIfPaused()} would otherwise throw {@code TestLooperManager
-   * already held for this looper}.
-   */
-  @SuppressWarnings("unchecked")
-  static void withoutHeldMainLooper(Runnable task) {
-    android.os.Looper main = android.os.Looper.getMainLooper();
-    java.util.Set<android.os.Looper> held;
-    try {
-      held =
-          org.robolectric.util.ReflectionHelpers.getStaticField(
-              android.os.TestLooperManager.class, "sHeldLoopers");
-    } catch (RuntimeException e) {
-      task.run();
-      return;
-    }
-    if (held == null) {
-      task.run();
-      return;
-    }
-    boolean removed;
-    synchronized (held) {
-      removed = held.remove(main);
-    }
-    try {
-      task.run();
-    } finally {
-      if (removed) {
-        synchronized (held) {
-          held.add(main);
-        }
-      }
-    }
+    pumpStarts();
+    syncFocus();
   }
 
   /**
@@ -1559,7 +1517,7 @@ public final class Navigator {
   public boolean recreate(Activity activity) {
     for (Entry entry : stack) {
       if (entry.activity() == activity) {
-        withoutHeldMainLooper(() -> recreate(entry));
+        recreate(entry);
         return true;
       }
     }
@@ -1568,10 +1526,7 @@ public final class Navigator {
 
   private JSONObject recreate(Entry top) {
     int displayId = top.displayId;
-    // Robolectric re-creates through the activity's no-argument constructor, past the app's
-    // factory: an activity the factory constructs (Metro, constructor injection) cannot be made that
-    // way, so an app with a factory re-creates through it, keeping what a configuration change
-    // keeps.
+    // As in defaultDisplayChanged: an app with a factory of its own goes through relaunch.
     if (displayId == Display.DEFAULT_DISPLAY && factory().getClass() != AppComponentFactory.class) {
       relaunch(top, true);
       return describe(top(displayId), "recreated");

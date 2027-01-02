@@ -1,6 +1,5 @@
 package ee.schimke.composeai.simulator;
 
-import ee.schimke.composeai.simulator.shadows.SimulatorShadowActivityClient;
 import android.app.Activity;
 import android.app.PictureInPictureParams;
 import android.content.Context;
@@ -192,9 +191,7 @@ final class PictureInPicture implements Navigator.PipListener {
   }
 
   private static PictureInPictureParams params(Activity activity) {
-    if (activity.getWindow() == null) return null;
-    android.os.IBinder token = ReflectionHelpers.callInstanceMethod(activity, "getActivityToken");
-    return SimulatorShadowActivityClient.params(token);
+    return shadow(activity).getPictureInPictureParams();
   }
 
   private static boolean autoEnter(PictureInPictureParams params) {

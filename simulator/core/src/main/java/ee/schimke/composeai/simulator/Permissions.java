@@ -92,34 +92,11 @@ public final class Permissions {
     }
   }
 
-  /**
-   * The APK's own {@code targetSdkVersion}. Robolectric's {@code ApplicationInfo} reports 23 for an
-   * APK (it reads the SDK levels from a source manifest, which an APK launch has none of), and the
-   * platform's permission and compat rules are keyed on the real one.
-   */
-  static volatile int apkTargetSdk;
-
+  /** The app's {@code targetSdkVersion}, which the platform's permission and compat rules key on. */
   public static int targetSdk(Application app) {
-    if (apkTargetSdk > 0) return apkTargetSdk;
     return app == null || app.getApplicationInfo() == null
         ? 0
         : app.getApplicationInfo().targetSdkVersion;
-  }
-
-  /**
-   * Copies {@link #apkTargetSdk} onto {@code app}'s {@code ApplicationInfo} and the package
-   * manager's record before content providers or {@code Application.onCreate()} run.
-   */
-  public static void applyTargetSdk(Application app) {
-    if (apkTargetSdk <= 0 || app == null) return;
-    if (app.getApplicationInfo() != null) {
-      app.getApplicationInfo().targetSdkVersion = apkTargetSdk;
-    }
-    ShadowPackageManager shadowPm = Shadow.extract(app.getPackageManager());
-    PackageInfo pkgInfo = shadowPm.getInternalMutablePackageInfo(app.getPackageName());
-    if (pkgInfo != null && pkgInfo.applicationInfo != null) {
-      pkgInfo.applicationInfo.targetSdkVersion = apkTargetSdk;
-    }
   }
 
   Permissions(Application app, Protocol protocol, Delivery delivery) {
