@@ -15,14 +15,14 @@ Each is a line on stderr, `[host] ` and a JSON object in the shape of the simula
 | `camera` | the app opened (`open`) or closed the camera. The shell then sends the computer's frames as apksim's `camera image` |
 
 An intent that names a component, or that an activity of the app's own takes, is left to apksim. The files of a share are
-copied to the option `host.dir`, since only the app can read its own provider.
+copied to the folder in the system property `composeai.simulator.hostDir`, since only the app can read its own provider.
 
-**`hostpick ID [cancel | BASE64-PATH...]`** answers a picker with files of this computer, which the app then reads through a
-`content:` address. With no path, a picker of a place gets one in the device's Download folder, and the answer has its
-document id: the shell copies what the app writes there to where the person chose. **`hostclip BASE64`** sets the clipboard,
+**`plugin host pick ID [cancel | BASE64-PATH...]`** answers a picker with files of this computer, which the app then reads as
+documents of the device's storage: each is a link in the hidden folder `.picked` there, so nothing is copied. With no path, a picker of a place gets one in the device's Download folder, and the answer has its
+document id: the shell copies what the app writes there to where the person chose. **`plugin host clip BASE64`** sets the clipboard,
 where apksim's own command takes a single line.
 
 Not done: `IMAGE_CAPTURE` with the computer's camera (apksim answers it), contacts, and a tree other than Download.
 
-It has no `check.sh`: `samples/desktop/usability/run.sh` on Linux drives every one of these
+It runs on aglose's plugin API (`api=1`), so it needs nothing of the fork. It has no `check.sh`: `samples/desktop/usability/run.sh` on Linux drives every one of these
 in the real window.

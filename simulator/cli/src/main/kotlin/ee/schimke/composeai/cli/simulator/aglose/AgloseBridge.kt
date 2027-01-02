@@ -1231,7 +1231,7 @@ internal class AgloseBridge(
             listOf(PLUGIN, plugin("inspect").path)
           else emptyList()) +
           (value(AgloseHost.FLAG)?.let {
-            listOf(PLUGIN, plugin(AgloseHost.PLUGIN).path, PLUGIN_OPTION, "host.dir=$it")
+            listOf(PLUGIN, plugin(AgloseHost.PLUGIN).path, "--jvm", "-D${AgloseHost.DIR}=$it")
           } ?: emptyList()) +
           (if (WEAR_RENDERERS in rest) listOf(PLUGIN, plugin("wear-renderers").path)
           else emptyList()) +

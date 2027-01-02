@@ -132,9 +132,9 @@ val AgloseBridgeTest by testSuite {
           bridge.reply(Json.parseToJsonElement(request).jsonObject).let {
             assertNotNull(it["result"], "$it").jsonObject
           }
-        app.answers["hostpick 3 ${base64("/in/a file.txt")}"] = "picked"
-        app.answers["hostpick 4 cancel"] = "cancelled"
-        app.answers["hostpick 5"] = "picked ${base64("primary:Download/new file.txt")}"
+        app.answers["plugin host pick 3 ${base64("/in/a file.txt")}"] = "picked"
+        app.answers["plugin host pick 4 cancel"] = "cancelled"
+        app.answers["plugin host pick 5"] = "picked ${base64("primary:Download/new file.txt")}"
         app.answers["stats"] = "heap=1 data=${tmp.root.path} clockAheadMs=0"
         assertEquals(
           "\"picked\"",
@@ -157,7 +157,7 @@ val AgloseBridgeTest by testSuite {
         bridge.reply(
           Json.parseToJsonElement("""{"cmd":"clipboard","text":"one\n  two"}""").jsonObject,
         )
-        assertContains(app.sent, "hostclip ${base64("one\n  two")}")
+        assertContains(app.sent, "plugin host clip ${base64("one\n  two")}")
         bridge.reply(Json.parseToJsonElement("""{"cmd":"text","text":" "}""").jsonObject)
         assertContains(app.sent, "type64 ${base64(" ")}")
         bridge.reply(Json.parseToJsonElement("""{"cmd":"text","text":"a b"}""").jsonObject)
