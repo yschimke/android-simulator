@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.39.0](https://github.com/yschimke/android-simulator/compare/v1.38.0...v1.39.0) (2027-01-02)
+
+
+### Features
+
+* **simulator:** our apksim build 2027.01.02, level with aglose's main ([#935](https://github.com/yschimke/android-simulator/issues/935)) ([14d2ec4](https://github.com/yschimke/android-simulator/commit/14d2ec4e1665b2dfe63667c3ff06b7d900d5ab43))
+
+
+### Bug Fixes
+
+* **cli:** refuse a --desktop launch with --prop that apksim cannot run ([#933](https://github.com/yschimke/android-simulator/issues/933)) ([8fda1de](https://github.com/yschimke/android-simulator/commit/8fda1de989484b245f8dac41d81a57cef2994550))
+* **deps:** update dependency io.modelcontextprotocol:kotlin-sdk-server to v0.17.2 ([#934](https://github.com/yschimke/android-simulator/issues/934)) ([1bd3948](https://github.com/yschimke/android-simulator/commit/1bd3948e988d4c17e7a44b78e915ad878bc401e1))
+* **simulator:** make live reload show the edit on the Robolectric engine ([#931](https://github.com/yschimke/android-simulator/issues/931)) ([1cd834a](https://github.com/yschimke/android-simulator/commit/1cd834a55627b740f2a0a4a8e33575341aa61dd1))
+* **simulator:** run on Robolectric 4.19 and drop the workarounds it covers ([#937](https://github.com/yschimke/android-simulator/issues/937)) ([c787d65](https://github.com/yschimke/android-simulator/commit/c787d653dc6e189012a6d9092c6dbca6742e55dd))
+
 ## [1.38.0](https://github.com/yschimke/android-simulator/compare/v1.37.0...v1.38.0) (2027-01-01)
 
 
